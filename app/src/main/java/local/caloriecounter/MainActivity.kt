@@ -655,6 +655,7 @@ class MainActivity : AppCompatActivity() {
                 import = { pickBackup.launch(arrayOf("*/*")) },
             )
         }
+        card(page) { box -> updateCard(box) }
         card(page) { box ->
             box.addView(heading("About your data"))
             box.addView(muted(
