@@ -1,0 +1,641 @@
+import "./style.css";
+import { h, svg, sheet, toast, fmt, fmt1 } from "./dom";
+import {
+  Entry, Food, MEALS, Macros, ZERO, NUTRIENTS, addDays, diaryText, entryToJson, makeEntry, newId, parseAmount, parseDate,
+  streak, tef, today, total, withGrams,
+} from "./model";
+import {
+  AGES, Activity, Aim, Body, CUSTOM_DEFICIT, CUSTOM_SURPLUS, DEFICITS, FAST_HOURS, HEIGHTS_CM, SURPLUSES, WEIGHTS_KG,
+  allowedAim, bmi, canFast, plan,
+} from "./nutrition";
+import { usesBurn } from "./days";
+import { IdbBackend } from "./idb";
+import { Store } from "./store";
+import { readBackup, writeBackup } from "./backup";
+import { barcodeFood, searchFoods } from "./api";
+import { distinctFoods, matches, matchScore, ranked } from "./search";
+import { COMMON_FOODS, SPORTS, STEPS_WARNING, burned, commonFoods, countsAsSteps, history } from "./suggestions";
+
+type Tab = "home" | "diary" | "log" | "progress" | "more";
+const TABS: [Tab, string][] = [["home", "Home"], ["diary", "Diary"], ["log", "Log food"], ["progress", "Progress"], ["more", "More"]];
+
+let store: Store;
+let backend: IdbBackend;
+let persisted: boolean | null = null;
+const ui = { tab: "home" as Tab, date: today(), meal: MEALS[0], query: "", online: [] as Food[], status: "", updateReady: null as null | (() => void) };
+const root = () => document.getElementById("app")!;
+
+// ---------- helpers ----------
+
+const num = (el: HTMLElement) => (el as HTMLInputElement).value;
+const field = (label: string, input: HTMLElement) => [h("label", null, label), input];
+const inputEl = (props: Record<string, any>) => h("input", { inputmode: "decimal", autocomplete: "off", ...props });
+const selectEl = (opts: [string, string][], value: string, props: Record<string, any> = {}) =>
+  h("select", props, ...opts.map(([v, l]) => h("option", { value: v, selected: v === value }, l)));
+const err = (msg: string) => toast(msg, undefined, 4000);
+
+function dateLabel(d: string) {
+  if (d === today()) return "Today";
+  if (d === addDays(today(), -1)) return "Yesterday";
+  return parseDate(d).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
+}
+
+/** Food per 100 g from a logged entry, so past entries can be logged again. */
+function foodFromEntry(e: Entry): Food {
+  const f = 100 / e.grams!;
+  return {
+    name: e.name, servingGrams: e.servingGrams, extra: Object.fromEntries(Object.entries(e.extra).map(([k, v]) => [k, v * f])),
+    per100: { kcal: e.macros.kcal * f, protein: e.macros.protein * f, carbs: e.macros.carbs * f, fat: e.macros.fat * f },
+  };
+}
+
+function entryFor(food: Food, grams: number, date: string, meal: string, id = newId()): Entry {
+  const f = grams / 100;
+  return makeEntry({
+    id, date, meal, name: food.name, grams, servingGrams: food.servingGrams,
+    macros: { kcal: food.per100.kcal * f, protein: food.per100.protein * f, carbs: food.per100.carbs * f, fat: food.per100.fat * f },
+    extra: Object.fromEntries(Object.entries(food.extra).map(([k, v]) => [k, v * f])),
+  });
+}
+
+function afterChange() { store.keepHistory(); render(); }
+
+// ---------- shared pieces ----------
+
+function ring(eaten: number, target: number) {
+  const r = 70, c = 2 * Math.PI * r, left = target - eaten;
+  const frac = Math.max(0, Math.min(1, target > 0 ? eaten / target : 0));
+  return svg("svg", { class: "ring", width: 180, height: 180, viewBox: "0 0 180 180", role: "img", "aria-label": `${fmt(Math.abs(left))} kcal ${left >= 0 ? "left" : "over"}` },
+    svg("circle", { cx: 90, cy: 90, r, fill: "none", stroke: "var(--track)", "stroke-width": 14 }),
+    svg("circle", { cx: 90, cy: 90, r, fill: "none", stroke: left < 0 ? "var(--danger)" : "var(--primary)", "stroke-width": 14,
+      "stroke-linecap": "round", "stroke-dasharray": `${c * frac} ${c}`, transform: "rotate(-90 90 90)" }),
+    svg("text", { x: 90, y: 94, "font-size": 30, "font-weight": 700 }, document.createTextNode(fmt(Math.abs(left)))),
+    svg("text", { x: 90, y: 116, "font-size": 13 }, document.createTextNode(left >= 0 ? "kcal left" : "kcal over")),
+  );
+}
+
+function macroBar(label: string, got: number, goal: number, color: string) {
+  const pct = goal > 0 ? Math.min(100, (got / goal) * 100) : 0;
+  const fill = h("i", { vars: { width: `${pct}%`, background: color } });
+  return h("div", null, h("div", { class: "small" }, `${label} ${fmt(got)} / ${fmt(goal)} g`), h("div", { class: "bar" }, fill));
+}
+
+// ---------- Home ----------
+
+function homeView() {
+  const date = today();
+  const target = store.targetFor(date);
+  const eaten = total(store.entries(date));
+  const out: Node[] = [h("h1", null, "LeanLedger")];
+
+  if (!target) {
+    out.push(h("div", { class: "card" }, h("h2", null, "Set your targets"),
+      h("p", { class: "muted" }, "Answer a few questions to get calorie and macro targets. They are estimates, not medical advice."),
+      h("button", { class: "primary block", onClick: () => quiz() }, "Start setup")));
+  } else {
+    const g = target.goal;
+    const burn = store.addedCalories(date);
+    out.push(h("div", { class: "card" }, ring(eaten.kcal, g.kcal),
+      h("p", { class: "muted", style: undefined }, `Eaten ${fmt(eaten.kcal)} of ${fmt(g.kcal)} kcal`),
+      h("div", { class: "macros" }, macroBar("Protein", eaten.protein, g.protein, "var(--protein)"),
+        macroBar("Carbs", eaten.carbs, g.carbs, "var(--carbs)"), macroBar("Fat", eaten.fat, g.fat, "var(--fat)")),
+      usesBurn(store.settingsFor(date)) && h("p", { class: "muted small" },
+        `Burned today (estimate): ${fmt(burn)} kcal on top of resting. ` +
+        (store.countTef ? `Digestion ${fmt(store.countedTef(date))}, ` : "") +
+        `exercise ${fmt(store.exercises(date).reduce((s, x) => s + x.kcal, 0))}, steps ${fmt(store.stepCalories(date))}.`),
+      target.atMinimum && h("p", { class: "muted small" }, "Target is held at a minimum level.")));
+  }
+
+  out.push(waterCard(date), stepsCard(date), streakCard(), fastCard());
+  return out;
+}
+
+function waterCard(date: string) {
+  const ml = store.water(date), goal = store.waterGoal;
+  const set = (v: number) => { store.setWater(date, Math.max(0, v)); render(); };
+  return h("div", { class: "card" }, h("div", { class: "row between" }, h("h2", null, "Water"), h("span", { class: "muted" }, `${ml} / ${goal} ml`)),
+    h("div", { class: "bar" }, h("i", { vars: { width: `${Math.min(100, ml / goal * 100)}%` } })),
+    h("div", { class: "row pad" }, h("button", { class: "grow", onClick: () => set(ml - 250) }, "− 250 ml"),
+      h("button", { class: "grow primary", onClick: () => set(ml + 250) }, "+ 250 ml")));
+}
+
+function stepsCard(date: string) {
+  const steps = store.steps(date);
+  const box = inputEl({ inputmode: "numeric", value: steps ? String(steps) : "", placeholder: "Steps today", "aria-label": "Steps" });
+  return h("div", { class: "card" }, h("h2", null, "Steps"),
+    h("p", { class: "muted small" }, "A web app cannot read Apple Health, so type your steps from your phone's Health app."),
+    h("div", { class: "row" }, h("div", { class: "grow" }, box), h("button", {
+      onClick: () => {
+        const v = box instanceof HTMLInputElement && box.value.trim() === "" ? 0 : parseAmount(num(box));
+        if (v == null || !Number.isInteger(v) || v > 200_000) return err("Enter a whole number of steps.");
+        store.setSteps(date, v); afterChange();
+      },
+    }, "Save")),
+    steps > 0 && h("p", { class: "muted small" }, `About ${fmt(store.stepCalories(date))} kcal burned (estimate).`));
+}
+
+function streakCard() {
+  const n = streak(store.loggedDates(), today());
+  return h("div", { class: "card row between" }, h("h2", null, "Logging streak"), h("span", null, n === 1 ? "1 day" : `${n} days`));
+}
+
+function fastCard() {
+  const body = store.body, latest = store.weights()[0]?.[1] ?? null;
+  const fast = store.fast;
+  const card = h("div", { class: "card" }, h("h2", null, "Fasting timer"));
+  if (!canFast(body, latest)) {
+    card.append(h("p", { class: "muted small" }, !body ? "Complete the setup quiz to unlock the fasting timer." :
+      "Fasting is off for under-18s and for a BMI under 18.5. Talk to a doctor before fasting."));
+    return card;
+  }
+  if (fast) {
+    const hrs = (Date.now() - fast.start) / 3_600_000;
+    card.append(h("div", { class: "bar" }, h("i", { vars: { width: `${Math.min(100, hrs / fast.hours * 100)}%` } })),
+      h("p", null, `${fmt1(hrs)} h of ${fast.hours} h`, hrs >= fast.hours ? " — goal reached" : ""),
+      h("button", { class: "block", onClick: () => { store.stopFast(); render(); } }, "Stop fast"));
+  } else {
+    let hours = FAST_HOURS[0];
+    const seg = h("div", { class: "seg" }, ...FAST_HOURS.map(x => h("button", {
+      class: x === hours ? "on" : "", onClick: (e: Event) => {
+        hours = x; seg.querySelectorAll("button").forEach(b => b.classList.toggle("on", b === e.target));
+      },
+    }, `${x} h`)));
+    card.append(seg, h("p", { class: "muted small" }, "Fasting is not for everyone. Stop if you feel unwell. There are no notifications."),
+      h("button", { class: "primary block", onClick: () => { store.startFast(Date.now(), hours); render(); } }, "Start fast"));
+  }
+  return card;
+}
+
+// ---------- Diary ----------
+
+function diaryView() {
+  const date = ui.date;
+  const out: Node[] = [h("h1", null, "Diary")];
+  out.push(h("div", { class: "card row between" },
+    h("button", { class: "icon", "aria-label": "Previous day", onClick: () => { ui.date = addDays(date, -1); render(); } }, "‹"),
+    h("button", { class: "text", onClick: () => { ui.date = today(); render(); } }, dateLabel(date)),
+    h("button", { class: "icon", "aria-label": "Next day", onClick: () => { ui.date = addDays(date, 1); render(); } }, "›")));
+
+  const target = store.targetFor(date)?.goal;
+  const all = store.entries(date), sum = total(all);
+  out.push(h("p", { class: "muted" }, `${fmt(sum.kcal)}${target ? ` / ${fmt(target.kcal)}` : ""} kcal · P ${fmt(sum.protein)} · C ${fmt(sum.carbs)} · F ${fmt(sum.fat)} g`));
+
+  for (const meal of MEALS) {
+    const items = all.filter(e => e.meal === meal);
+    const card = h("div", { class: "card" }, h("div", { class: "row between" }, h("h2", null, meal),
+      h("span", { class: "muted" }, `${fmt(total(items).kcal)} kcal`)));
+    for (const e of items) {
+      card.append(h("button", { class: "item", onClick: () => editEntry(e) },
+        h("span", { class: "grow" }, e.name, h("div", { class: "muted small" }, e.grams != null ? `${fmt(e.grams)} g` : "Quick add")),
+        h("span", null, `${fmt(e.macros.kcal)} kcal`)));
+    }
+    card.append(h("button", { class: "text", onClick: () => { ui.meal = meal; ui.tab = "log"; render(); } }, "+ Add food"));
+    out.push(card);
+  }
+
+  const ex = store.exercises(date);
+  const exCard = h("div", { class: "card" }, h("div", { class: "row between" }, h("h2", null, "Exercise"),
+    h("span", { class: "muted" }, `${fmt(ex.reduce((s, x) => s + x.kcal, 0))} kcal burned`)));
+  for (const x of ex) {
+    exCard.append(h("div", { class: "item" }, h("span", { class: "grow" }, x.name), h("span", null, `${fmt(x.kcal)} kcal`),
+      h("button", { class: "danger icon", "aria-label": `Delete ${x.name}`, onClick: () => { store.deleteExercise(x.id); afterChange(); } }, "✕")));
+  }
+  exCard.append(h("button", { class: "text", onClick: () => addExercise(date) }, "+ Add exercise"));
+  out.push(exCard);
+
+  out.push(h("button", { class: "block", onClick: () => shareDiary() }, "Share diary as text"));
+  return out;
+}
+
+function editEntry(e: Entry) {
+  sheet(close => {
+    const grams = inputEl({ value: e.grams != null ? fmt1(e.grams) : "" });
+    const meal = selectEl(MEALS.map(m => [m, m]), e.meal);
+    const kcal = inputEl({ value: fmt1(e.macros.kcal) });
+    const body: (Node | null)[] = [h("h2", null, e.name)];
+    if (e.grams != null) body.push(...field("Amount (g or ml)", grams));
+    else body.push(...field("Calories", kcal));
+    body.push(...field("Meal", meal),
+      h("div", { class: "row pad" },
+        h("button", { class: "danger", onClick: () => {
+          store.delete(e.id); close(); afterChange();
+          toast("Entry deleted", { label: "Undo", run: () => { store.save(e); afterChange(); } });
+        } }, "Delete"),
+        h("span", { class: "grow" }),
+        h("button", { onClick: close }, "Cancel"),
+        h("button", { class: "primary", onClick: () => {
+          let next: Entry;
+          if (e.grams != null) {
+            const g = parseAmount(num(grams)); if (!g || g <= 0) return err("Enter an amount above 0.");
+            next = withGrams(e, g);
+          } else {
+            const k = parseAmount(num(kcal)); if (k == null) return err("Enter calories.");
+            next = { ...e, macros: { ...e.macros, kcal: k } };
+          }
+          store.save({ ...next, meal: num(meal) }); close(); afterChange();
+        } }, "Save")));
+    return body;
+  });
+}
+
+function addExercise(date: string) {
+  sheet(close => {
+    const weight = store.weights()[0]?.[1] ?? store.body?.weightKg ?? null;
+    const sport = selectEl([["", "Custom"], ...SPORTS.map(s => [s.name, s.name] as [string, string])], "");
+    const name = inputEl({ inputmode: "text", placeholder: "Exercise name" });
+    const minutes = inputEl({ placeholder: "Minutes (for the list)" });
+    const kcal = inputEl({ placeholder: "Calories burned" });
+    const note = h("p", { class: "warn small" });
+    const update = () => {
+      const s = SPORTS.find(x => x.name === num(sport));
+      if (s) {
+        (name as HTMLInputElement).value = s.name;
+        const m = parseAmount(num(minutes));
+        if (m && weight) (kcal as HTMLInputElement).value = String(Math.round(burned(s.met, weight, m)));
+      }
+      note.textContent = store.steps(date) > 0 && countsAsSteps(num(name)) ? STEPS_WARNING : "";
+    };
+    sport.addEventListener("change", update); minutes.addEventListener("input", update); name.addEventListener("input", update);
+    return [h("h2", null, "Add exercise"), ...field("Pick an exercise", sport), ...field("Name", name),
+      ...(weight ? field("Minutes", minutes) : [h("p", { class: "muted small" }, "Finish the setup quiz to estimate calories from minutes.")]),
+      ...field("Calories burned", kcal), note,
+      h("div", { class: "row pad" }, h("span", { class: "grow" }), h("button", { onClick: close }, "Cancel"),
+        h("button", { class: "primary", onClick: () => {
+          const n = num(name).trim(), k = parseAmount(num(kcal));
+          if (!n) return err("Enter a name."); if (k == null || k > 20_000) return err("Enter the calories burned.");
+          store.saveExercise({ id: newId(), date, name: n, kcal: k }); close(); afterChange();
+        } }, "Add"))];
+  });
+}
+
+function shareDiary() {
+  sheet(close => [h("h2", null, "Share diary"), h("p", { class: "muted" }, "Copies plain text you can paste anywhere."),
+    ...[1, 7, 30].map(n => h("button", { class: "block pad", onClick: async () => {
+      const days = Array.from({ length: n }, (_, i) => store.dayLog(addDays(today(), -i))).reverse();
+      const text = diaryText(days);
+      close();
+      try {
+        if (navigator.share) await navigator.share({ text }); else { await navigator.clipboard.writeText(text); toast("Copied"); }
+      } catch { /* cancelled */ }
+    } }, n === 1 ? "Today" : `Last ${n} days`))]);
+}
+
+// ---------- Log food ----------
+
+function logView() {
+  const out: Node[] = [h("h1", null, "Log food")];
+  const q = h("input", { type: "search", placeholder: "Search foods, press Search for online", value: ui.query, autocomplete: "off", "aria-label": "Search foods", enterkeyhint: "search" }) as HTMLInputElement;
+  const list = h("div", { class: "card" });
+  const status = h("p", { class: "muted small" }, ui.status);
+
+  const entriesAll = store.allEntries().filter(e => e.grams != null);
+  const recent = history(entriesAll, e => e.name, e => e.id, false).map(foodFromEntry);
+  const frequent = history(entriesAll, e => e.name, e => e.id, true).map(foodFromEntry);
+  const cache = store.foodCache().map(s => s.food);
+
+  const fill = () => {
+    list.replaceChildren();
+    const query = q.value;
+    const section = (title: string, foods: Food[]) => {
+      if (!foods.length) return;
+      list.append(h("div", { class: "muted small pad" }, title));
+      foods.slice(0, 30).forEach(f => list.append(foodRow(f)));
+    };
+    if (query.trim()) {
+      const local = distinctFoods(ranked([...recent, ...COMMON_FOODS, ...cache].filter(f => matches(f.name, query)), query, f => f.name));
+      section("On this phone", local);
+      section("Online", distinctFoods(ranked(ui.online, query, f => f.name)).filter(f => !local.some(l => l.name === f.name && l.per100.kcal === f.per100.kcal)));
+      if (!list.childNodes.length) list.append(h("p", { class: "muted" }, "No matches yet. Press Search to look online."));
+    } else {
+      section("Recent", recent);
+      section("Often logged", frequent.filter(f => !recent.slice(0, 5).includes(f)).slice(0, 5));
+      section("Common foods", commonFoods(ui.meal));
+    }
+  };
+
+  const mealSel = selectEl(MEALS.map(m => [m, m]), ui.meal, { "aria-label": "Meal" });
+  mealSel.addEventListener("change", () => { ui.meal = num(mealSel); fill(); });
+
+  const form = h("form", { onSubmit: async (e: Event) => {
+    e.preventDefault(); ui.query = q.value;
+    if (!ui.query.trim()) return;
+    status.textContent = "Searching…";
+    try {
+      ui.online = await searchFoods(ui.query.trim());
+      store.addToFoodCache(ui.online.map(food => ({ food, barcode: null })));
+      status.textContent = ui.online.length ? "" : "Nothing found online.";
+    } catch (x) { ui.online = []; status.textContent = "Online search is not available. Showing saved foods only."; void x; }
+    ui.status = status.textContent ?? ""; fill(); (document.activeElement as HTMLElement)?.blur();
+  } }, q);
+  q.addEventListener("input", () => { ui.query = q.value; fill(); });
+
+  out.push(h("div", { class: "card" }, h("div", { class: "row" }, h("div", { class: "grow" }, form), h("div", null, mealSel)),
+    h("div", { class: "row pad" }, h("button", { class: "grow", onClick: () => quickAdd() }, "Quick add"),
+      h("button", { class: "grow", onClick: () => barcodeSheet() }, "Type barcode"))), status, list);
+  fill();
+  return out;
+}
+
+function foodRow(f: Food) {
+  return h("button", { class: "item", onClick: () => amountSheet(f) },
+    h("span", { class: "grow" }, f.name, h("div", { class: "muted small" }, `${fmt(f.per100.kcal)} kcal per 100 g`)),
+    h("span", { class: "muted" }, "›"));
+}
+
+function amountSheet(food: Food) {
+  sheet(close => {
+    const unit = food.servingGrams ? "servings" : "g";
+    let useServings = !!food.servingGrams;
+    const amount = inputEl({ value: useServings ? "1" : "100" });
+    const meal = selectEl(MEALS.map(m => [m, m]), ui.meal);
+    const preview = h("p", { class: "muted" });
+    const grams = () => { const a = parseAmount(num(amount)); return a == null ? null : useServings ? a * food.servingGrams! : a; };
+    const update = () => {
+      const g = grams();
+      if (g == null) { preview.textContent = ""; return; }
+      const e = entryFor(food, g, ui.date, num(meal));
+      preview.textContent = `${fmt(g)} g · ${fmt(e.macros.kcal)} kcal · P ${fmt(e.macros.protein)} · C ${fmt(e.macros.carbs)} · F ${fmt(e.macros.fat)} g`;
+    };
+    amount.addEventListener("input", update); meal.addEventListener("change", update);
+    const unitBtns = food.servingGrams ? h("div", { class: "seg" },
+      ...[["servings", true], ["grams", false]].map(([label, s]) => h("button", { class: s === useServings ? "on" : "", onClick: (ev: Event) => {
+        useServings = s as boolean; (amount as HTMLInputElement).value = useServings ? "1" : fmt(food.servingGrams!);
+        (ev.target as HTMLElement).parentElement!.querySelectorAll("button").forEach(b => b.classList.toggle("on", b === ev.target)); update();
+      } }, label as string))) : null;
+    void unit;
+    update();
+    const nutrients = NUTRIENTS.filter(n => food.extra[n.key] != null);
+    return [h("h2", null, food.name), unitBtns, ...field("Amount", amount), ...field("Meal", meal), preview,
+      nutrients.length > 0 && h("details", null, h("summary", { class: "muted small" }, "More nutrients per 100 g"),
+        ...nutrients.map(n => h("div", { class: "small muted" }, `${n.label}: ${fmt1(food.extra[n.key] * n.perGram)} ${n.unit}`))),
+      h("div", { class: "row pad" }, h("span", { class: "grow" }), h("button", { onClick: close }, "Cancel"),
+        h("button", { class: "primary", onClick: () => {
+          const g = grams(); if (!g || g <= 0) return err("Enter an amount above 0.");
+          ui.meal = num(meal);
+          store.save(entryFor(food, g, ui.date, ui.meal)); close(); toast(`Added to ${ui.meal}`); afterChange();
+        } }, "Add"))] as Node[];
+  });
+}
+
+function quickAdd() {
+  sheet(close => {
+    const name = inputEl({ inputmode: "text", placeholder: "Quick add" });
+    const f = ["Calories", "Protein (g)", "Carbs (g)", "Fat (g)"].map(l => inputEl({ placeholder: l, "aria-label": l }));
+    const meal = selectEl(MEALS.map(m => [m, m]), ui.meal);
+    return [h("h2", null, "Quick add"), ...field("Name (optional)", name), ...field("Calories", f[0]), ...field("Protein (g)", f[1]),
+      ...field("Carbs (g)", f[2]), ...field("Fat (g)", f[3]), ...field("Meal", meal),
+      h("div", { class: "row pad" }, h("span", { class: "grow" }), h("button", { onClick: close }, "Cancel"),
+        h("button", { class: "primary", onClick: () => {
+          const v = f.map(x => (num(x).trim() === "" ? 0 : parseAmount(num(x))));
+          if (v.some(x => x == null) || !(v[0]! > 0)) return err("Enter calories above 0. Other values may be empty or numbers.");
+          ui.meal = num(meal);
+          store.save(makeEntry({ id: newId(), date: ui.date, meal: ui.meal, name: num(name).trim() || "Quick add",
+            macros: { kcal: v[0]!, protein: v[1]!, carbs: v[2]!, fat: v[3]! } }));
+          close(); toast(`Added to ${ui.meal}`); afterChange();
+        } }, "Add"))];
+  });
+}
+
+function barcodeSheet() {
+  sheet(close => {
+    const code = inputEl({ inputmode: "numeric", placeholder: "Barcode digits" });
+    const msg = h("p", { class: "muted small" }, "Camera scanning is not in the web version yet. Type the digits under the barcode.");
+    return [h("h2", null, "Find by barcode"), ...field("Barcode", code), msg,
+      h("div", { class: "row pad" }, h("span", { class: "grow" }), h("button", { onClick: close }, "Cancel"),
+        h("button", { class: "primary", onClick: async () => {
+          const c = num(code).replace(/\s/g, "");
+          if (!/^\d{6,14}$/.test(c)) return err("A barcode has 6 to 14 digits.");
+          msg.textContent = "Looking up…";
+          let food: Food | null = store.cachedBarcode(c);
+          if (!food) {
+            try { food = await barcodeFood(c); } catch { msg.textContent = "Lookup failed. Check your connection."; return; }
+            if (food) store.addToFoodCache([{ food, barcode: c }]);
+          }
+          if (!food) { msg.textContent = "Not found, or it has no nutrition data."; return; }
+          close(); amountSheet(food);
+        } }, "Look up"))];
+  });
+}
+
+// ---------- Progress ----------
+
+function progressView() {
+  const out: Node[] = [h("h1", null, "Progress")];
+  const weights = store.weights();
+  const input = inputEl({ placeholder: "Weight (kg)", "aria-label": "Weight in kg" });
+  const dateIn = h("input", { type: "date", value: today(), max: today(), "aria-label": "Date" });
+  out.push(h("div", { class: "card" }, h("h2", null, "Log weight"), h("div", { class: "row" },
+    h("div", { class: "grow" }, input), h("div", { class: "grow" }, dateIn)),
+    h("button", { class: "primary block pad", onClick: () => {
+      const kg = parseAmount(num(input)); const d = num(dateIn);
+      if (kg == null || kg < WEIGHTS_KG.start || kg > WEIGHTS_KG.end) return err(`Enter ${WEIGHTS_KG.start} to ${WEIGHTS_KG.end} kg.`);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || d > today()) return err("Pick a date that is not in the future.");
+      store.setWeight(d, kg); afterChange();
+    } }, "Save weight")));
+
+  if (weights.length >= 2) out.push(h("div", { class: "card" }, h("h2", null, "Weight"), chart([...weights].reverse().slice(-60))));
+  const card = h("div", { class: "card" }, h("h2", null, "History"));
+  if (!weights.length) card.append(h("p", { class: "muted" }, "No weigh-ins yet."));
+  for (const [d, kg] of weights.slice(0, 30)) {
+    card.append(h("div", { class: "item" }, h("span", { class: "grow" }, dateLabel(d)), h("span", null, `${fmt1(kg)} kg`),
+      h("button", { class: "danger icon", "aria-label": `Delete weight of ${d}`, onClick: () => { store.setWeight(d, null); afterChange(); } }, "✕")));
+  }
+  out.push(card);
+  return out;
+}
+
+function chart(points: [string, number][]) {
+  const W = 300, H = 120, pad = 14;
+  const vals = points.map(p => p[1]), lo = Math.min(...vals), hi = Math.max(...vals), span = hi - lo || 1;
+  const xy = points.map((p, i) => [pad + (i / (points.length - 1)) * (W - 2 * pad), H - pad - ((p[1] - lo) / span) * (H - 2 * pad)]);
+  return svg("svg", { class: "chart", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `Weight from ${fmt1(vals[0])} to ${fmt1(vals[vals.length - 1])} kg` },
+    svg("polyline", { points: xy.map(p => p.join(",")).join(" ") }),
+    ...xy.map(p => svg("circle", { cx: p[0], cy: p[1], r: 2.5 })),
+    svg("text", { x: 2, y: 10 }, document.createTextNode(`${fmt1(hi)} kg`)), svg("text", { x: 2, y: H - 2 }, document.createTextNode(`${fmt1(lo)} kg`)));
+}
+
+// ---------- More ----------
+
+function moreView() {
+  const out: Node[] = [h("h1", null, "More")];
+  if (ui.updateReady) out.push(h("div", { class: "banner" }, "A new version is ready. ", h("button", { class: "text", onClick: ui.updateReady }, "Update now")));
+
+  const t = store.goal;
+  out.push(h("div", { class: "card" }, h("h2", null, "Targets"),
+    t ? h("p", { class: "muted" }, `${fmt(t.kcal)} kcal · P ${fmt(t.protein)} · C ${fmt(t.carbs)} · F ${fmt(t.fat)} g`) : h("p", { class: "muted" }, "Not set."),
+    h("button", { class: "block", onClick: () => quiz() }, t ? "Redo setup quiz" : "Start setup quiz")));
+
+  const tefBox = h("input", { type: "checkbox", checked: store.countTef, style: undefined, onChange: (e: Event) => { store.countTef = (e.target as HTMLInputElement).checked; afterChange(); } });
+  out.push(h("div", { class: "card" }, h("h2", null, "Settings"),
+    h("label", { class: "row" }, tefBox, h("span", { class: "grow" }, "Count digestion (TEF) as burned calories")),
+    h("p", { class: "muted small" }, "Changing this affects today and later days only."),
+    ...field("Daily water goal (ml)", h("input", { inputmode: "numeric", value: String(store.waterGoal), onChange: (e: Event) => {
+      const v = parseAmount((e.target as HTMLInputElement).value);
+      if (v == null || !Number.isInteger(v) || v < 250 || v > 10_000) { err("Enter 250 to 10000 ml."); (e.target as HTMLInputElement).value = String(store.waterGoal); return; }
+      store.waterGoal = v;
+    } }))));
+
+  const last = store.lastBackup;
+  const safety = store.safetyCopy();
+  out.push(h("div", { class: "card" }, h("h2", null, "Backup"),
+    h("p", { class: "muted small" }, "Your data is stored only on this phone. Clearing website data or removing the app can erase it. " +
+      (last ? `Last backup: ${last}.` : "You have not made a backup yet.")),
+    h("button", { class: "primary block", onClick: () => exportBackup() }, "Export backup"),
+    h("div", { class: "pad" }),
+    h("button", { class: "block", onClick: () => restorePick() }, "Restore from backup"),
+    safety && h("div", { class: "pad" }, h("button", { class: "block", onClick: () => undoRestore() }, "Undo last restore"))));
+
+  out.push(h("div", { class: "card" }, h("h2", null, "Install on iPhone"),
+    h("ol", { class: "small" }, h("li", null, "Open this page in Safari."), h("li", null, "Tap Share, then Add to Home Screen."),
+      h("li", null, "Open LeanLedger from the Home Screen, then enter data there.")),
+    h("p", { class: "muted small" }, "Add it to the Home Screen before entering data. Safari and the Home Screen app may keep separate data."),
+    h("p", { class: "muted small" }, persisted == null ? "" : persisted ? "Storage is marked persistent." : "The browser has not promised to keep this data. Make backups.")));
+
+  out.push(h("div", { class: "card" }, h("h2", null, "About"),
+    h("p", { class: "muted small" }, "LeanLedger estimates calories and macros. Estimates are not medical advice. Under-18s and people with a BMI under 18.5 never get a calorie deficit."),
+    h("p", { class: "muted small" }, "Food data comes from Open Food Facts (openfoodfacts.org) under the Open Database License. Nothing you log leaves this phone except the search words you type.")));
+  return out;
+}
+
+async function exportBackup() {
+  try {
+    const bytes = writeBackup(store.snapshot());
+    await readBackup(bytes); // read back to check it
+    const name = `leanledger-${today()}.zip`;
+    const file = new File([bytes as BlobPart], name, { type: "application/zip" });
+    if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file], title: name });
+    else {
+      const a = h("a", { href: URL.createObjectURL(file), download: name }); document.body.append(a); a.click(); a.remove();
+    }
+    store.lastBackup = today(); toast("Backup saved. Keep the file somewhere outside this phone."); render();
+  } catch (e) {
+    if (e instanceof DOMException && e.name === "AbortError") return; // share sheet closed
+    err("Backup failed: " + (e instanceof Error ? e.message : "unknown error"));
+  }
+}
+
+function restorePick() {
+  const pick = h("input", { type: "file", accept: ".zip,application/zip", onChange: async (e: Event) => {
+    const f = (e.target as HTMLInputElement).files?.[0]; if (!f) return;
+    try {
+      const data = await readBackup(new Uint8Array(await f.arrayBuffer()));
+      sheet(close => [h("h2", null, "Replace all data?"),
+        h("p", null, "This replaces everything in the app with the backup. A safety copy of your current data is kept so you can undo."),
+        h("div", { class: "row pad" }, h("span", { class: "grow" }), h("button", { onClick: close }, "Cancel"),
+          h("button", { class: "primary", onClick: async () => {
+            try {
+              store.saveSafetyCopy(); await store.replaceAll(data); close(); toast("Backup restored"); afterChange();
+            } catch { err("Restore failed. Your data was not changed."); }
+          } }, "Replace"))]);
+    } catch (x) { err(x instanceof Error ? x.message : "This backup cannot be read."); }
+  } });
+  pick.click();
+}
+
+async function undoRestore() {
+  try { await store.restoreSafetyCopy(); toast("Previous data restored"); afterChange(); } catch { err("Could not undo."); }
+}
+
+// ---------- Setup quiz ----------
+
+function quiz() {
+  sheet(close => {
+    const existing = store.body;
+    const sex = selectEl([["MALE", "Male"], ["FEMALE", "Female"]], existing?.sex ?? "MALE");
+    const age = inputEl({ inputmode: "numeric", value: existing ? String(existing.age) : "" });
+    const height = inputEl({ value: existing ? String(existing.heightCm) : "" });
+    const weight = inputEl({ value: String(store.weights()[0]?.[1] ?? existing?.weightKg ?? "") });
+    const activity = selectEl([["SEDENTARY", "Little or no exercise"], ["LIGHT", "Light, 1 to 3 days a week"], ["MODERATE", "Moderate, 3 to 5 days"], ["VERY", "Hard exercise, 6 to 7 days"]], "LIGHT");
+    const aim = selectEl([["LOSE", "Lose weight"], ["MAINTAIN", "Maintain weight"], ["GAIN", "Gain weight"]], "MAINTAIN");
+    const size = selectEl([], "");
+    const out = h("div");
+    const fillSize = () => {
+      const losing = num(aim) === "LOSE", gaining = num(aim) === "GAIN";
+      size.replaceChildren(...(losing ? DEFICITS : gaining ? SURPLUSES : []).map((v, i) =>
+        h("option", { value: String(v), selected: i === 1 }, `${[ "Small", "Moderate", "Large"][i]}: ${v} kcal a day`)));
+      sizeBox.style.display = losing || gaining ? "" : "none";
+    };
+    const sizeBox = h("div", null, ...field("How big?", size));
+    aim.addEventListener("change", fillSize); fillSize();
+
+    const readBody = (): Body | null => {
+      const a = parseAmount(num(age)), hh = parseAmount(num(height)), w = parseAmount(num(weight));
+      if (a == null || !Number.isInteger(a) || a < AGES.start || a > AGES.end) { err(`Age: ${AGES.start} to ${AGES.end}.`); return null; }
+      if (hh == null || hh < HEIGHTS_CM.start || hh > HEIGHTS_CM.end) { err(`Height: ${HEIGHTS_CM.start} to ${HEIGHTS_CM.end} cm.`); return null; }
+      if (w == null || w < WEIGHTS_KG.start || w > WEIGHTS_KG.end) { err(`Weight: ${WEIGHTS_KG.start} to ${WEIGHTS_KG.end} kg.`); return null; }
+      return { sex: num(sex) as Body["sex"], age: a, heightCm: hh, weightKg: w };
+    };
+
+    const calc = h("button", { class: "primary block", onClick: () => {
+      const body = readBody(); if (!body) return;
+      const wanted = num(aim) as Aim;
+      const sz = wanted === "MAINTAIN" ? null : Number(num(size));
+      const p = plan(body, num(activity) as Activity, wanted, sz);
+      const diff = p.goal.kcal - p.maintenanceKcal;
+      const goalIn = [p.goal.kcal, p.goal.protein, p.goal.carbs, p.goal.fat].map(v => inputEl({ value: String(Math.round(v)) }));
+      const calculated = goalIn[0] instanceof HTMLInputElement ? goalIn[0].value : "";
+      out.replaceChildren(h("div", { class: "card" },
+        h("p", { class: "small" }, `Estimated BMR: ${fmt(p.bmr)} kcal a day. Estimated maintenance: ${fmt(p.maintenanceKcal)} kcal a day (Mifflin-St Jeor equation).`),
+        p.aim !== "MAINTAIN" && h("p", { class: "small" }, `Daily ${diff < 0 ? "deficit" : "surplus"}: ${fmt(Math.abs(diff))} kcal, about ${fmt1(Math.abs(diff) * 7 / 7700)} kg a week. Real change will vary.`),
+        p.note && h("p", { class: "warn small" }, p.note),
+        p.aim === "LOSE" && h("p", { class: "muted small" }, `Your target changes each day: BMR + digestion + exercise + steps − ${fmt(sz!)} kcal, with limits. These numbers are a typical-day estimate for splitting macros. If you change them, your target stays fixed at your number.`)),
+        ...["Calories", "Protein (g)", "Carbs (g)", "Fat (g)"].flatMap((l, i) => field(l, goalIn[i])),
+        h("button", { class: "primary block pad", onClick: () => {
+          const v = goalIn.map(x => parseAmount(num(x)));
+          if (v.some(x => x == null || x <= 0)) return err("Enter more than 0 in every box.");
+          store.goal = { kcal: v[0]!, protein: v[1]!, carbs: v[2]!, fat: v[3]! };
+          store.body = body;
+          const untouched = num(goalIn[0]) === calculated;
+          store.deficit = untouched && allowedAim(body, wanted) === "LOSE" ? sz : null;
+          // A new setup starts without the old trend adjustment.
+          if (store.correction !== 0) store.setCorrection(0);
+          store.setWeight(today(), body.weightKg);
+          close(); toast("Targets saved"); afterChange();
+        } }, "Save targets"));
+    } }, "Calculate");
+
+    void CUSTOM_DEFICIT; void CUSTOM_SURPLUS; void bmi; void ZERO; void tef; void entryToJson; void matchScore;
+    return [h("h2", null, "Setup quiz"), h("p", { class: "muted small" }, "Estimates only, not medical advice. Stays on this phone."),
+      ...field("Sex", sex), ...field("Age", age), ...field("Height (cm)", height), ...field("Weight (kg)", weight),
+      ...field("Activity", activity), ...field("Goal", aim), sizeBox, h("div", { class: "pad" }), calc, out,
+      h("button", { class: "text block", onClick: close }, "Close")];
+  });
+}
+
+// ---------- shell ----------
+
+function render() {
+  document.querySelectorAll(".scrim").length; // sheets live outside #app and stay open
+  const view = ui.tab === "home" ? homeView() : ui.tab === "diary" ? diaryView() : ui.tab === "log" ? logView()
+    : ui.tab === "progress" ? progressView() : moreView();
+  const bar = h("nav", { class: "tabs", "aria-label": "Main" }, ...TABS.map(([id, label]) => h("button", {
+    class: [ui.tab === id ? "on" : "", id === "log" ? "log" : ""].join(" "), "aria-current": ui.tab === id ? "page" : undefined,
+    onClick: () => { ui.tab = id; if (id === "log") ui.date = ui.date; render(); window.scrollTo(0, 0); },
+  }, id === "log" ? h("span", null, "+ Log") : label)));
+  root().replaceChildren(...view, bar);
+}
+
+async function start() {
+  backend = await new IdbBackend().open();
+  store = await Store.open(backend);
+  store.keepHistory();
+  try { persisted = (await navigator.storage?.persist?.()) ?? null; } catch { persisted = null; }
+  render();
+  setInterval(() => { if (ui.tab === "home" && !document.querySelector(".scrim")) render(); }, 60_000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && !document.querySelector(".scrim")) { if (ui.date < today() && ui.tab === "home") ui.date = today(); render(); } });
+  if ("serviceWorker" in navigator && import.meta.env.PROD) {
+    const reg = await navigator.serviceWorker.register("./sw.js");
+    const offer = (w: ServiceWorker) => { ui.updateReady = () => { w.postMessage("skip"); }; if (ui.tab === "more") render(); toast("A new version is ready. Open More to update."); };
+    if (reg.waiting && navigator.serviceWorker.controller) offer(reg.waiting);
+    reg.addEventListener("updatefound", () => {
+      const w = reg.installing; w?.addEventListener("statechange", () => { if (w.state === "installed" && navigator.serviceWorker.controller) offer(w); });
+    });
+    navigator.serviceWorker.addEventListener("controllerchange", () => location.reload());
+  }
+}
+
+start().catch(e => {
+  root().replaceChildren(h("div", { class: "card" }, h("h2", null, "LeanLedger cannot open its storage"),
+    h("p", { class: "muted" }, "This browser blocked saved data (private mode?). Open the page in normal Safari and try again."),
+    h("p", { class: "muted small" }, String(e))));
+});

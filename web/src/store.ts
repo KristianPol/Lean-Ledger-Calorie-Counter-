@@ -1,0 +1,220 @@
+import {
+  Entry, Exercise, Macros, SavedMeal, addDays, entryFromJson, entryToJson, parseDate, today, tef, total,
+} from "./model";
+import { Body, bodyFromJson, bodyToJson } from "./nutrition";
+import { DaySettings, dayTarget, daySettingsFromJson, daySettingsToJson, daySteps } from "./days";
+import { DayTarget } from "./nutrition";
+import { DayLog } from "./model";
+import { SavedFood, remember } from "./search";
+
+export type Value = string | number;
+/** Where saved values live. Reads are synchronous from memory; writes go through to the backend. */
+export interface Backend {
+  load(): Promise<Record<string, Value>>;
+  put(key: string, value: Value | undefined): void;
+  replaceAll(all: Record<string, Value>): Promise<void>;
+}
+
+export class MemoryBackend implements Backend {
+  data: Record<string, Value> = {};
+  async load() { return { ...this.data }; }
+  put(k: string, v: Value | undefined) { if (v === undefined) delete this.data[k]; else this.data[k] = v; }
+  async replaceAll(all: Record<string, Value>) { this.data = { ...all }; }
+}
+
+/** Keys starting with "_" stay on the device and are not backed up. */
+export const isLocalKey = (k: string) => k.startsWith("_");
+export const INT_KEYS = ["waterGoal", "fastHours"];
+export const LONG_KEYS = ["fastStart"];
+const FOOD_CACHE_LIMIT = 800;
+
+export class Store {
+  private data = new Map<string, Value>();
+  constructor(private backend: Backend, initial: Record<string, Value> = {}) {
+    for (const [k, v] of Object.entries(initial)) this.data.set(k, v);
+  }
+
+  static async open(backend: Backend) { return new Store(backend, await backend.load()); }
+
+  private str(k: string) { const v = this.data.get(k); return typeof v === "string" ? v : null; }
+  private num(k: string) { const v = this.data.get(k); return typeof v === "number" ? v : null; }
+  private set(k: string, v: Value | null) {
+    if (v == null) this.data.delete(k); else this.data.set(k, v);
+    this.backend.put(k, v ?? undefined);
+  }
+  private list<T>(k: string, parse: (o: any) => T): T[] {
+    const s = this.str(k);
+    try { return s ? (JSON.parse(s) as any[]).map(parse) : []; } catch { return []; }
+  }
+  private writeList(k: string, items: unknown[]) { this.set(k, JSON.stringify(items)); }
+  private obj(k: string): Record<string, any> {
+    const s = this.str(k);
+    try { return s ? JSON.parse(s) : {}; } catch { return {}; }
+  }
+  private writeObj(k: string, o: unknown) { this.set(k, JSON.stringify(o)); }
+
+  /** Snapshot of everything that goes into a backup. */
+  snapshot(): Record<string, Value> {
+    return Object.fromEntries([...this.data].filter(([k]) => !isLocalKey(k)));
+  }
+  /** Replaces all backed-up data. Device-only values are kept. */
+  async replaceAll(all: Record<string, Value>) {
+    const local = Object.fromEntries([...this.data].filter(([k]) => isLocalKey(k)));
+    const next = { ...all, ...local };
+    await this.backend.replaceAll(next);
+    this.data = new Map(Object.entries(next));
+  }
+
+  // ---- Diary ----
+  allEntries(): Entry[] { return this.list("entries", entryFromJson); }
+  entries(date: string) { return this.allEntries().filter(e => e.date === date); }
+  save(e: Entry) {
+    const all = this.allEntries(); const i = all.findIndex(x => x.id === e.id);
+    if (i < 0) all.push(e); else all[i] = e;
+    this.writeList("entries", all.map(entryToJson));
+  }
+  delete(id: number) { this.writeList("entries", this.allEntries().filter(e => e.id !== id).map(entryToJson)); }
+  loggedDates() { return new Set(this.allEntries().map(e => e.date)); }
+
+  // ---- Exercise ----
+  allExercises(): Exercise[] { return this.list("exercises", (o): Exercise => o); }
+  exercises(date: string) { return this.allExercises().filter(e => e.date === date); }
+  saveExercise(x: Exercise) {
+    const all = this.allExercises(); const i = all.findIndex(e => e.id === x.id);
+    if (i < 0) all.push(x); else all[i] = x;
+    this.writeList("exercises", all);
+  }
+  deleteExercise(id: number) { this.writeList("exercises", this.allExercises().filter(e => e.id !== id)); }
+
+  // ---- Steps (typed in on the web), water, fasting ----
+  steps(date: string): number { return this.obj("steps")[date] ?? 0; }
+  setSteps(date: string, n: number) {
+    const o = this.obj("steps"); if (n > 0) o[date] = n; else delete o[date];
+    this.writeObj("steps", o);
+  }
+  water(date: string): number { return this.obj("water")[date] ?? 0; }
+  setWater(date: string, ml: number) { this.writeObj("water", { ...this.obj("water"), [date]: ml }); }
+  get waterGoal() { return this.num("waterGoal") ?? 2000; }
+  set waterGoal(ml: number) { this.set("waterGoal", ml); }
+  get fast(): { start: number; hours: number } | null {
+    const s = this.num("fastStart");
+    return s && s > 0 ? { start: s, hours: this.num("fastHours") ?? 12 } : null;
+  }
+  startFast(ms: number, hours: number) { this.set("fastStart", ms); this.set("fastHours", hours); }
+  stopFast() { this.set("fastStart", null); this.set("fastHours", null); }
+
+  // ---- Goals and body ----
+  get body(): Body | null {
+    const o = this.obj("body"); return o.age != null ? bodyFromJson(o) : null;
+  }
+  set body(b: Body | null) { this.freezePast(); this.writeObj("body", b ? bodyToJson(b) : {}); }
+  get goal(): Macros | null { const s = this.str("goal"); try { return s ? JSON.parse(s) : null; } catch { return null; } }
+  set goal(g: Macros | null) { this.freezePast(); this.set("goal", g ? JSON.stringify(g) : null); }
+  weekdayGoal(day: number): Macros | null { return this.obj("dayGoals")[String(day)] ?? null; }
+  get deficit(): number | null { const s = this.str("deficit"); return s ? Number(s) : null; }
+  set deficit(d: number | null) { this.freezePast(); this.set("deficit", d == null ? null : String(d)); }
+  get correction() { const s = this.str("correction"); return s ? Number(s) : 0; }
+  setCorrection(kcal: number) {
+    this.freezePast(); this.set("correction", String(kcal)); this.set("correctionDate", today());
+  }
+  get countTef() { return (this.str("countTef") ?? "true") === "true"; }
+  set countTef(on: boolean) { this.freezePast(); this.set("countTef", String(on)); }
+
+  // ---- Weight ----
+  /** date and kg, newest first. One value per day. */
+  weights(): [string, number][] {
+    return Object.entries(this.obj("weights") as Record<string, number>).sort((a, b) => (a[0] < b[0] ? 1 : -1));
+  }
+  setWeight(date: string, kg: number | null) {
+    this.freezePast();
+    const o = this.obj("weights"); if (kg == null) delete o[date]; else o[date] = kg;
+    this.writeObj("weights", o);
+  }
+
+  // ---- Settings by day ----
+  private liveSettings(date: string, weightKg: number | null = this.weights()[0]?.[1] ?? null): DaySettings {
+    const wd = (parseDate(date).getDay() + 6) % 7 + 1; // 1 Monday to 7 Sunday
+    const own = this.weekdayGoal(wd);
+    return {
+      goal: own ?? this.goal, deficit: own ? null : this.deficit, body: this.body, weightKg,
+      correction: this.correction, countTef: this.countTef,
+    };
+  }
+
+  /** Past days use their saved copy. Today and later follow the current settings. */
+  settingsFor(date: string): DaySettings {
+    const saved = date < today() ? this.obj("daySettings")[date] : null;
+    return saved ? daySettingsFromJson(saved) : this.liveSettings(date);
+  }
+
+  /**
+   * Saves a copy for every past day that has none: since the first record, and at least the last 30 days.
+   * Called before any setting changes, so a missing day gets the settings from before the change.
+   */
+  private freezePast() {
+    const t = today();
+    const recorded = [...this.allEntries().map(e => e.date), ...this.allExercises().map(e => e.date),
+      ...this.weights().map(w => w[0])];
+    const oldest = recorded.length ? recorded.reduce((a, b) => (a < b ? a : b)) : t;
+    let day = oldest < addDays(t, -30) ? oldest : addDays(t, -30);
+    const saved = this.obj("daySettings");
+    const weight = this.weights()[0]?.[1] ?? null;
+    let changed = false;
+    while (day < t) {
+      if (!saved[day]) {
+        const s = this.liveSettings(day, weight);
+        // Before the first setup there is nothing worth keeping.
+        if (s.goal) { saved[day] = daySettingsToJson(s); changed = true; }
+      }
+      day = addDays(day, 1);
+    }
+    if (changed) this.writeObj("daySettings", saved);
+  }
+
+  /** Keeps today's copy current. It stops changing once the day is over. */
+  keepHistory() {
+    this.freezePast();
+    const t = today();
+    const saved = this.obj("daySettings");
+    const now = this.liveSettings(t);
+    if (now.goal) {
+      const json = daySettingsToJson(now);
+      if (JSON.stringify(saved[t]) !== JSON.stringify(json)) { saved[t] = json; this.writeObj("daySettings", saved); }
+    }
+  }
+
+  countedTef(date: string) { return this.settingsFor(date).countTef ? tef(total(this.entries(date))) : 0; }
+  stepCalories(date: string) { return daySteps(this.settingsFor(date), this.steps(date)); }
+  /** Calories added by digestion, exercise and steps. */
+  addedCalories(date: string) {
+    return this.countedTef(date) + this.exercises(date).reduce((s, x) => s + x.kcal, 0) + this.stepCalories(date);
+  }
+  targetFor(date: string): DayTarget | null { return dayTarget(this.settingsFor(date), this.addedCalories(date)); }
+
+  dayLog(date: string): DayLog {
+    return {
+      date, goal: this.targetFor(date)?.goal ?? null, entries: this.entries(date), exercises: this.exercises(date),
+      waterMl: this.water(date), steps: this.steps(date), stepKcal: this.stepCalories(date),
+    };
+  }
+
+  // ---- Saved meals (kept so Android backups round-trip), backup stamp, offline foods ----
+  savedMeals(): SavedMeal[] { return this.list("meals", (o): SavedMeal => ({ ...o, items: o.items.map(entryFromJson) })); }
+  /** The data as it was just before the last restore. Device-only, so it is not in backups. */
+  saveSafetyCopy() { this.set("_safetyCopy", JSON.stringify(this.snapshot())); }
+  safetyCopy(): Record<string, Value> | null {
+    const s = this.str("_safetyCopy");
+    try { return s ? JSON.parse(s) : null; } catch { return null; }
+  }
+  async restoreSafetyCopy() {
+    const c = this.safetyCopy(); if (!c) throw new Error("No safety copy.");
+    await this.replaceAll(c);
+  }
+  get lastBackup() { return this.str("lastBackup"); }
+  set lastBackup(d: string | null) { this.set("lastBackup", d); }
+
+  /** Online results kept on the phone. Not part of backups. A damaged cache is only a lost shortcut. */
+  foodCache(): SavedFood[] { return this.list("_foodCache", (o): SavedFood => o); }
+  addToFoodCache(fresh: SavedFood[]) { this.writeList("_foodCache", remember(this.foodCache(), fresh, FOOD_CACHE_LIMIT)); }
+  cachedBarcode(code: string) { return this.foodCache().find(f => f.barcode === code)?.food ?? null; }
+}
