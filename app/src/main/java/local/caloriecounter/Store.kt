@@ -234,6 +234,34 @@ class Store(context: Context) {
     fun countedTef(date: String) =
         if (settingsFor(LocalDate.parse(date)).countTef) tef(total(entries(date))) else 0.0
 
+    // ---- Display and meal goals ----
+
+    /** Show carbs minus fibre. Stored as text, like the other switches. */
+    var netCarbs: Boolean
+        get() = prefs.getString("netCarbs", "false") == "true"
+        set(on) = prefs.edit().putString("netCarbs", "$on").apply()
+
+    /** Percent of the day's calorie target given to a meal. 0 means no goal for that meal. */
+    fun mealShare(meal: String) = readObject("mealGoals").optInt(meal, 0)
+
+    fun setMealShares(shares: Map<String, Int>) {
+        val o = JSONObject()
+        shares.forEach { (meal, percent) -> if (percent > 0) o.put(meal, percent) }
+        writeObject("mealGoals", o)
+    }
+
+    // ---- Reminders ----
+
+    /** Time of day for a reminder, or null when it is off. */
+    fun reminder(kind: String): Pair<Int, Int>? =
+        readObject("reminders").optJSONObject(kind)?.let { it.getInt("h") to it.getInt("m") }
+
+    fun setReminder(kind: String, time: Pair<Int, Int>?) {
+        val o = readObject("reminders")
+        if (time == null) o.remove(kind) else o.put(kind, JSONObject().put("h", time.first).put("m", time.second))
+        writeObject("reminders", o)
+    }
+
     // ---- Settings by day ----
 
     /** What applies right now to a day of this weekday. A weekday target is always fixed. */

@@ -45,6 +45,10 @@ export interface Entry {
 export const makeEntry = (e: Partial<Entry> & Pick<Entry, "id" | "date" | "meal" | "name" | "macros">): Entry =>
   ({ grams: null, servingGrams: null, extra: {}, ...e });
 
+/** Carbs minus fibre, never below zero. Foods with no fibre value count all their carbs. */
+export const carbsShown = (e: Entry, net: boolean) => net ? Math.max(0, e.macros.carbs - (e.extra["fiber"] ?? 0)) : e.macros.carbs;
+export const carbsOf = (es: Entry[], net: boolean) => es.reduce((s, e) => s + carbsShown(e, net), 0);
+
 export const scaledEntry = (e: Entry, f: number): Entry => ({
   ...e, grams: e.grams == null ? null : e.grams * f, macros: mulM(e.macros, f), extra: scaleExtras(e.extra, f),
 });

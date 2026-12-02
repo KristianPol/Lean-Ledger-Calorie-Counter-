@@ -19,6 +19,7 @@ import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.widget.doAfterTextChanged
 import com.google.android.material.bottomnavigation.BottomNavigationView
+import android.text.InputType
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.progressindicator.CircularProgressIndicator
@@ -51,6 +52,11 @@ class MainActivity : AppCompatActivity() {
         render()
     }
 
+    val askForNotifications = registerForActivityResult(RequestPermission()) { granted ->
+        if (granted) toast("Notifications allowed. Tap a reminder to set its time.")
+        else toast("Reminders need notifications. You can allow them in the phone's app settings.")
+    }
+
     private val saveBackup = registerForActivityResult(CreateDocument("application/zip")) { uri ->
         uri?.let(::exportBackup)
     }
@@ -64,6 +70,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         store = Store(this)
+        Reminders.schedule(this)
         state?.getString("date")?.let { date = LocalDate.parse(it) }
         photoDay = state?.getString("photoDay")
         setContentView(R.layout.activity_main)
@@ -130,7 +137,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun dashboardTab() {
         val today = LocalDate.now()
-        val eaten = total(store.entries(today.toString()))
+        val todayEntries = store.entries(today.toString())
+        val eaten = total(todayEntries)
+        val net = store.netCarbs
         val target = store.targetFor(today)
         val goal = target?.goal
         // A calculated target already contains the burned calories. A fixed one gets them added.
@@ -174,7 +183,7 @@ class MainActivity : AppCompatActivity() {
             box.addView(heading("Macros"))
             val row = hrow()
             listOf(
-                Triple("Carbs", eaten.carbs to goal.carbs, R.color.carbs),
+                Triple(if (net) "Net carbs" else "Carbs", carbsOf(todayEntries, net) to goal.carbs, R.color.carbs),
                 Triple("Fat", eaten.fat to goal.fat, R.color.fat),
                 Triple("Protein", eaten.protein to goal.protein, R.color.protein),
             ).forEach { (name, v, color) ->
@@ -332,16 +341,27 @@ class MainActivity : AppCompatActivity() {
         for (meal in MEALS) {
             val items = day.filter { it.meal == meal }
             card(page) { box ->
+                // A meal goal is a percent of the day's calorie target.
+                val share = store.mealShare(meal)
+                val mealGoal = if (share > 0 && goal != null) goal.kcal * share / 100 else null
+                val shown = when {
+                    mealGoal != null -> "${total(items).kcal.whole()} / ${mealGoal.whole()}"
+                    items.isEmpty() -> ""
+                    else -> total(items).kcal.whole()
+                }
                 box.addView(hrow(
                     heading(meal) to weighted(),
-                    heading(if (items.isEmpty()) "" else total(items).kcal.whole()) to wrap(),
+                    heading(shown).apply {
+                        if (mealGoal != null && total(items).kcal > mealGoal)
+                            setTextColor(themeColor(this, androidx.appcompat.R.attr.colorError))
+                    } to wrap(),
                 ), spaced())
                 for (e in items) {
                     box.addView(divider())
                     val detail = e.grams?.let { "${it.show()} g · " } ?: ""
                     box.addView(listRow(
                         e.name,
-                        "${detail}C ${e.macros.carbs.whole()} · F ${e.macros.fat.whole()} · P ${e.macros.protein.whole()}",
+                        "${detail}${if (store.netCarbs) "Net C" else "C"} ${e.carbsShown(store.netCarbs).whole()} · F ${e.macros.fat.whole()} · P ${e.macros.protein.whole()}",
                         e.macros.kcal.whole(),
                     ) { editEntry(e) }, spaced())
                 }
@@ -441,7 +461,8 @@ class MainActivity : AppCompatActivity() {
         if (goal != null) card(screen.body) { box ->
             box.addView(heading("Eaten and target"))
             listOf(
-                Triple("Calories (kcal)", eaten.kcal, goal.kcal), Triple("Carbs (g)", eaten.carbs, goal.carbs),
+                Triple("Calories (kcal)", eaten.kcal, goal.kcal),
+                Triple(if (store.netCarbs) "Net carbs (g)" else "Carbs (g)", carbsOf(day, store.netCarbs), goal.carbs),
                 Triple("Fat (g)", eaten.fat, goal.fat), Triple("Protein (g)", eaten.protein, goal.protein),
             ).forEach { (label, value, target) ->
                 box.addView(listRow(label, null, "${value.whole()} / ${target.whole()}"), spaced())
@@ -635,6 +656,23 @@ class MainActivity : AppCompatActivity() {
             }, spaced(top = R.dimen.space_s))
         }
         card(page) { box ->
+            box.addView(heading("Display and meal goals"))
+            box.addView(MaterialSwitch(this).apply {
+                text = "Show net carbs (carbs minus fibre)"
+                isChecked = store.netCarbs
+                minHeight = px(R.dimen.touch)
+                setOnCheckedChangeListener { _, on -> store.netCarbs = on; render() }
+            }, spaced(top = R.dimen.space_s))
+            box.addView(muted("Foods without a fibre value count all their carbs. Your carb target is not changed."), spaced())
+            val shares = MEALS.associateWith { store.mealShare(it) }
+            box.addView(muted(
+                if (shares.values.all { it == 0 }) "No meal goals. Give each meal a share of the day's calories."
+                else shares.filterValues { it > 0 }.entries.joinToString(" · ") { "${it.key} ${it.value}%" },
+            ), spaced(top = R.dimen.space_s))
+            box.addView(outlined("Edit meal goals") { editMealGoals() }, spaced(top = R.dimen.space_s))
+        }
+        card(page) { box -> remindersCard(box) }
+        card(page) { box ->
             box.addView(heading("Targets by weekday"))
             box.addView(muted("Tap a day to give it different targets. The quiz does not change these."))
             for (day in DayOfWeek.values()) {
@@ -667,6 +705,27 @@ class MainActivity : AppCompatActivity() {
                     "Android backup may copy app data if it is turned on. " +
                     "Food data: Open Food Facts (openfoodfacts.org), ODbL. Entries are community-made, so check them.",
             ), spaced(top = R.dimen.space_s))
+        }
+    }
+
+    /** Each meal gets a percent of the day's calorie target. The shares may not add up to more than 100. */
+    private fun editMealGoals() {
+        val inputs = MEALS.associateWith { meal ->
+            field("$meal (% of calories)", InputType.TYPE_CLASS_NUMBER).also { i ->
+                store.mealShare(meal).takeIf { it > 0 }?.let { i.edit.setText(it.toString()) }
+            }
+        }
+        form("Meal goals", inputs.values.map { it.layout }, "Save") {
+            val shares = inputs.mapValues { (_, input) ->
+                if (input.string.isEmpty()) 0 else input.string.toIntOrNull()?.takeIf { it in 0..100 }
+            }
+            val bad = inputs.entries.firstOrNull { shares[it.key] == null }
+            if (bad != null) { bad.value.edit.error = "0 to 100"; return@form false }
+            val sum = shares.values.sumOf { it ?: 0 }
+            if (sum > 100) { inputs.values.first().edit.error = "Shares add up to $sum%. At most 100."; return@form false }
+            store.setMealShares(shares.mapValues { it.value ?: 0 })
+            render()
+            true
         }
     }
 

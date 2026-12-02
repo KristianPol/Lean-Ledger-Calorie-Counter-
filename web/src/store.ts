@@ -109,6 +109,15 @@ export class Store {
   delete(id: number) { this.writeList("entries", this.allEntries().filter(e => e.id !== id).map(entryToJson)); }
   loggedDates() { return new Set(this.allEntries().map(e => e.date)); }
 
+  // ---- Display and meal goals ----
+  get netCarbs() { return (this.str("netCarbs") ?? "false") === "true"; }
+  set netCarbs(on: boolean) { this.set("netCarbs", String(on)); }
+  /** Percent of the day's calorie target given to a meal. 0 means no goal. */
+  mealShare(meal: string): number { return this.obj("mealGoals")[meal] ?? 0; }
+  setMealShares(shares: Record<string, number>) {
+    this.writeObj("mealGoals", Object.fromEntries(Object.entries(shares).filter(([, v]) => v > 0)));
+  }
+
   // ---- Diary notes ----
   note(date: string): string { return this.obj("notes")[date] ?? ""; }
   setNote(date: string, text: string) {

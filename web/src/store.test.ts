@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { MemoryBackend, Store } from "./store";
 import { readBackup, writeBackup } from "./backup";
-import { addDays, makeEntry, today } from "./model";
+import { addDays, carbsOf, carbsShown, makeEntry, today } from "./model";
 import { writeZip } from "./zip";
 
 const goal = { kcal: 2000, protein: 150, carbs: 200, fat: 67 };
@@ -150,4 +150,18 @@ test("diary notes are saved, trimmed, removed when empty, and backed up", async 
   expect(new Store(new MemoryBackend(), data).note("2026-12-01")).toBe("felt great");
   s.setNote("2026-12-01", "   ");
   expect(s.note("2026-12-01")).toBe("");
+});
+
+test("net carbs, meal goals and backups", async () => {
+  const s = await Store.open(new MemoryBackend());
+  s.netCarbs = true; s.setMealShares({ Breakfast: 25, Lunch: 0, Dinner: 40 });
+  expect(s.mealShare("Breakfast")).toBe(25); expect(s.mealShare("Lunch")).toBe(0);
+  const { data } = await readBackup(writeBackup(s.snapshot()));
+  const t = new Store(new MemoryBackend(), data);
+  expect(t.netCarbs).toBe(true); expect(t.mealShare("Dinner")).toBe(40);
+});
+test("carbs minus fibre never goes below zero", () => {
+  const e = makeEntry({ id: 1, date: "2026-12-01", meal: "Lunch", name: "x", macros: { kcal: 0, protein: 0, carbs: 50, fat: 0 }, extra: { fiber: 7 } });
+  expect(carbsShown(e, true)).toBe(43); expect(carbsShown({ ...e, extra: { fiber: 80 } }, true)).toBe(0);
+  expect(carbsShown({ ...e, extra: {} }, true)).toBe(50); expect(carbsOf([e, e], false)).toBe(100);
 });

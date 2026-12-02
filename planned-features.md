@@ -1,6 +1,6 @@
 # Planned features
 
-Last updated: 2026-12-02. Current versions: Android 0.19 (not released yet), web app 0.1.0. See `CLAUDE.md` for the rules every feature must keep.
+Last updated: 2026-12-02. Current versions: Android 0.21 (0.20 is the last release), web app 0.1.0. See `CLAUDE.md` for the rules every feature must keep.
 
 Size: S is a few hours, M is a day or two, L is more.
 
@@ -8,7 +8,7 @@ Size: S is a few hours, M is a day or two, L is more.
 
 | Feature | Where | Size | Notes |
 |---|---|---|---|
-| Restyle the remaining screens in Material 3 Expressive | Android | M | Partly done in 0.19: wavy water and macro bars. Still plain: donut chart, setup quiz (`activity_quiz.xml`), chips, switches, text fields. The web app has not been restyled. |
+| ~~Restyle the remaining screens in Material 3 Expressive~~ | Both | M | **Done in 0.21**, not seen on a device. Donut, quiz bar, chips, switches, text fields on Android; the whole web app. |
 | Test the web app on a real iPhone | Web | S | Install from Safari, offline start, backup and restore, update keeps data, camera scan. Required before friends rely on it. |
 | Run the Expressive Android build on a phone | Android | S | The emulator did not boot, so nothing has been seen on a screen. |
 | Delete the old root `index.html` and untrack `local.properties` and the problems report | Repo | S | **Done locally, staged.** Needs a commit and push. |
@@ -28,10 +28,10 @@ Size: S is a few hours, M is a day or two, L is more.
 | Feature | Size | Notes |
 |---|---|---|
 | ~~Diary notes per day~~ | S | **Done on both.**  New saved name `notes`. Both backup readers must accept it, and older apps must ignore it safely. |
-| Per-meal calorie goals | M | Listed as "no" in `features.csv`. Decide how it works with a target that changes each day. |
-| Multi-day logging (log one meal on several days) | S | In `features.csv`. |
-| Net carbs mode | S | In `features.csv`. |
-| Reminders for water, logging and backup | M | Android notifications are simple. On iPhone, web push needs a server, so skip it there. |
+| ~~Per-meal calorie goals~~ | M | **Done on both.** A percent of the day's calorie target per meal, so it follows daily changes. |
+| ~~Multi-day logging~~ | S | **Done on both.** "Copy to other days" in the entry editor, a week back to a week ahead. |
+| ~~Net carbs mode~~ | S | **Done on both.** Display only; the carb target is unchanged. |
+| ~~Reminders for water, logging and backup~~ | M | **Done on Android (0.21).**  Android notifications are simple. On iPhone, web push needs a server, so skip it there. |
 | Meal planner and grocery list | L | In `features.csv`. Needs a design first. |
 | ~~Export to CSV on Android~~ | S | **Done.** In More, Backup card. |
 
@@ -45,7 +45,7 @@ Privacy policy, terms and health disclaimer, third-party notices and security co
 - **Apple Health on iPhone:** not possible from a web app.
 
 ## Not done yet from the list above
-Per-meal calorie goals (needs a design decision first), multi-day logging, net carbs mode, reminders and the meal planner. Everything marked done is untested on real devices.
+The meal planner and grocery list. Everything marked done is untested on real devices.
 
 ## Order suggested
 

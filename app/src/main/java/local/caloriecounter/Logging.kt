@@ -1,6 +1,7 @@
 package local.caloriecounter
 
 import android.text.InputType
+import java.time.LocalDate
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -352,6 +353,23 @@ fun MainActivity.copyMeal(date: String, meal: String, anchor: View) {
         .setNegativeButton("Cancel", null).show()
 }
 
+/** Logs a copy of one entry on other days, from a week back to a week ahead. */
+fun MainActivity.copyToDays(e: Entry) {
+    val first = LocalDate.parse(e.date)
+    val days = (-7L..7L).filter { it != 0L }.map { first.plusDays(it) }
+    val picked = BooleanArray(days.size)
+    MaterialAlertDialogBuilder(this).setTitle("Copy ${e.name} to")
+        .setMultiChoiceItems(days.map { "$it, ${it.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.getDefault())}" }
+            .toTypedArray(), picked) { _, i, on -> picked[i] = on }
+        .setPositiveButton("Copy") { _, _ ->
+            val copies = days.filterIndexed { i, _ -> picked[i] }.map { e.copy(id = newId(), date = it.toString()) }
+            copies.forEach(store::save)
+            render()
+            if (copies.isNotEmpty()) toast("Copied to ${copies.size} ${if (copies.size == 1) "day" else "days"}.")
+        }
+        .setNegativeButton("Cancel", null).show()
+}
+
 // ---- Saved meals and recipes ----
 
 private fun MainActivity.mealList(
@@ -597,6 +615,7 @@ fun MainActivity.foodDetail(
             }, spaced())
         } else box.addView(text("1 g or ml"))
         box.addView(amountInput.layout, spaced(top = R.dimen.space_s))
+        if (existing != null) box.addView(link("Copy to other days") { copyToDays(existing) }, spaced(top = R.dimen.space_s))
         if (existing != null) box.addView(link("Delete from diary") {
             confirm("Delete ${existing.name}?") { store.delete(existing.id); render(); page.close() }
         }, spaced(top = R.dimen.space_s))

@@ -11,6 +11,7 @@ class DonutView(context: Context, private val parts: List<Pair<Float, Int>>) : V
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = resources.getDimension(R.dimen.donut_width)
+        strokeCap = Paint.Cap.ROUND
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -22,9 +23,12 @@ class DonutView(context: Context, private val parts: List<Pair<Float, Int>>) : V
         }
         if (sum <= 0) return arc(0f, 360f, context.getColor(R.color.track))
         var start = -90f
+        // Rounded ends need a gap between slices, or they overlap. A single slice is a full ring.
+        val visible = parts.count { it.first > 0 }
+        val gap = if (visible > 1) 14f else 0f
         for ((value, color) in parts) {
             val sweep = value / sum * 360
-            arc(start, sweep, color)
+            if (sweep > 0) arc(start + gap / 2, (sweep - gap).coerceAtLeast(0.1f), color)
             start += sweep
         }
     }

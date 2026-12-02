@@ -18,3 +18,16 @@ class CsvTest {
         assertEquals("2026-12-01,Lunch,'-x,,130,3,28,0.5", lines[2])
     }
 }
+
+class NetCarbsTest {
+    @Test fun fibreIsTakenOffAndNeverGoesBelowZero() {
+        val rice = Entry(1, "2026-12-01", "Lunch", "Bread", 100.0, Macros(250.0, 9.0, 50.0, 3.0), extra = mapOf("fiber" to 7.0))
+        val odd = rice.copy(id = 2, extra = mapOf("fiber" to 80.0))
+        val unknown = rice.copy(id = 3, extra = emptyMap())
+        assertEquals(43.0, rice.carbsShown(true), 0.001)
+        assertEquals(0.0, odd.carbsShown(true), 0.001)
+        assertEquals(50.0, unknown.carbsShown(true), 0.001)
+        assertEquals(150.0, carbsOf(listOf(rice, odd, unknown), false), 0.001)
+        assertEquals(93.0, carbsOf(listOf(rice, odd, unknown), true), 0.001)
+    }
+}

@@ -171,6 +171,11 @@ fun toggled(favourites: List<Entry>, food: Entry): List<Entry> {
     return if (rest.size < favourites.size) rest else rest + food.copy(date = "", meal = "")
 }
 
+/** Carbs minus fibre, never below zero. Foods with no fibre value count all their carbs. */
+fun Entry.carbsShown(net: Boolean) = if (net) (macros.carbs - (extra["fiber"] ?: 0.0)).coerceAtLeast(0.0) else macros.carbs
+
+fun carbsOf(entries: List<Entry>, net: Boolean) = entries.sumOf { it.carbsShown(net) }
+
 fun total(entries: List<Entry>) = entries.fold(ZERO) { sum, e -> sum + e.macros }
 
 /**

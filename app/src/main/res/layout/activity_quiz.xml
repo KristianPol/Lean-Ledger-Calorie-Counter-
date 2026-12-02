@@ -11,7 +11,10 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginBottom="@dimen/space_l"
-        app:trackCornerRadius="@dimen/space_xs" />
+        app:trackCornerRadius="@dimen/space_xs"
+        app:trackThickness="8dp"
+        app:waveAmplitude="2dp"
+        app:wavelength="20dp" />
 
     <ViewFlipper
         android:id="@+id/pages"

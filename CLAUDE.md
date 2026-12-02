@@ -16,7 +16,7 @@ The git repo root is this folder. The parent folder (`../`) is not in the repo. 
 - Web: `cd web && npm test`, `npm run build`, `npm run dev`. Preview a build with `npx vite preview`. The service worker caches the old build on localhost, so unregister it and clear caches when testing a new build.
 
 ## Design
-Use Material 3 Expressive for all UI, on both apps. Android: `AppTheme` extends `Theme.Material3Expressive.DayNight.NoActionBar`; colours in `res/values/colors.xml` and `values-night/`; cards 28 dp, buttons 56 dp, emphasized headings, wavy calorie ring. Water and macro bars are wavy. Not yet restyled: donut chart, setup quiz layout, chips, switches, text fields. The web app uses plain CSS variables with the same colour names and has not been restyled.
+Use Material 3 Expressive for all UI, on both apps. Android: `AppTheme` extends `Theme.Material3Expressive.DayNight.NoActionBar`; colours in `res/values/colors.xml` and `values-night/`; cards 28 dp, buttons 56 dp, emphasized headings, wavy calorie ring. Water and macro bars and the quiz progress bar are wavy, the donut has rounded slices, chips are fully rounded and use the tertiary container, switches show a check, text fields are 16 dp rounded. The web app follows the same look (28 px cards, pill buttons, wavy ring and bars, tonal surfaces) in `web/src/style.css`. Neither has been checked on a real device.
 
 ## Legal files
 `PRIVACY.md`, `TERMS.md`, `THIRD_PARTY.md`, `SECURITY.md` in the repo root are the single source. The web build imports them with `?raw` (`web/src/md.ts` renders them) and Gradle copies them into `app/src/main/assets/` (ignored by git) for `LegalActivity.kt`. Update them when a network host, a dependency or stored data changes, and keep the CSP and `THIRD_PARTY.md` in step. Not legal advice: the user should have them checked before wide release.
@@ -32,18 +32,19 @@ Use Material 3 Expressive for all UI, on both apps. Android: `AppTheme` extends 
 - Online food search runs only on submit, not on every letter.
 
 ## Data and backup
-Both apps store the same names: `entries`, `exercises`, `foods`, `meals`, `favourites`, `goal`, `dayGoals`, `daySettings`, `deficit`, `correction`, `correctionDate`, `body`, `weights`, `water`, `waterGoal`, `steps`, `fastStart`, `fastHours`, `lastBackup`, `countTef`, plus `workouts`, `measurements` and `notes` (all in both apps) and Android-only `stepSource`. Backup is a ZIP with `data.json` (`app` is `local.caloriecounter`, `format` is 1) and `photos/`. Web keys starting with `_` are device-only and excluded from backups. Web storage is IndexedDB (`web/src/idb.ts`), read into memory at start and written through on every change. Photos are stored apart from the key-value data (`photos` store, `photos-safety` for the restore safety copy). Keep both readers strict: they must reject damaged files before replacing any data.
+Both apps store the same names: `entries`, `exercises`, `foods`, `meals`, `favourites`, `goal`, `dayGoals`, `daySettings`, `deficit`, `correction`, `correctionDate`, `body`, `weights`, `water`, `waterGoal`, `steps`, `fastStart`, `fastHours`, `lastBackup`, `countTef`, plus `workouts`, `measurements`, `notes`, `netCarbs` and `mealGoals` (all in both apps; Android also has `reminders`) and Android-only `stepSource`. Backup is a ZIP with `data.json` (`app` is `local.caloriecounter`, `format` is 1) and `photos/`. Web keys starting with `_` are device-only and excluded from backups. Web storage is IndexedDB (`web/src/idb.ts`), read into memory at start and written through on every change. Photos are stored apart from the key-value data (`photos` store, `photos-safety` for the restore safety copy). Keep both readers strict: they must reject damaged files before replacing any data.
 
 ## Web app notes
 - Stages 1 and 2 are done, plus custom foods, favourites, saved meals and recipes, copy meal, weekday and percent targets, weekly summary, weight trend, calories chart, CSV export, backup reminder and camera barcode scanning (ZXing, loaded on demand).
 - Also built: progress photos with compare (stored in a separate IndexedDB store, shrunk to 1280 px JPEG, included in backups and in the restore safety copy), workout log with records, body measurements, adaptive calorie estimate with approval, diary notes.
-- Not built: per-meal goals, multi-day logging, net carbs, reminders, meal planner.
+- Also built, both apps: net carbs (display only, setting `netCarbs`), per-meal calorie goals (percent of the day's target, saved name `mealGoals`), copy an entry to other days. Android only: reminders (water, logging, backup; saved name `reminders`, alarms in `Reminders.kt`, re-set on app start and after boot). Web cannot do reminders on iPhone without a server.
+- Not built: meal planner.
 - The Android download button in More shows only on Android browsers. The APK is a copy at `web/public/LeanLedger.apk`, which `.gitignore` allows as an exception.
 - iOS cannot read Apple Health, so steps are typed in. Real iPhone testing (install, offline, backup and restore, update keeps data) is required before telling friends to rely on it.
 
 ## Releasing an Android update
 The app has an update button (More tab, `Updater.kt`, `UpdateUi.kt`). It reads the latest GitHub release of the repo and installs the `.apk` asset.
-1. Raise `versionCode` and `versionName` in `app/build.gradle.kts` (now 19 and "0.19"; the next release is 20 and "0.20").
+1. Raise `versionCode` and `versionName` in `app/build.gradle.kts` (now 21 and "0.21", unreleased; 0.20 is the last release).
 2. `./gradlew testDebugUnitTest assembleDebug`.
 3. `gh release create v0.19 app/build/outputs/apk/debug/app-debug.apk#LeanLedger.apk --title "0.19"`. The tag must be higher than the installed `versionName`.
 4. Optionally copy the APK to `web/public/LeanLedger.apk` for the website button. Each copy adds about 18 MB to git history.

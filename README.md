@@ -27,7 +27,8 @@ LeanLedger is a private calorie and macro tracker. It runs as a native Android a
 - Logging streak and a fasting timer (12, 14 or 16 hours). Fasting is switched off for under-18s and a BMI under 18.5.
 - Weight log with a chart.
 - Android also has a workout log with personal records and estimated one-rep max, body measurements, progress photos, a weekly summary, a weight trend, and an optional calorie adjustment estimated from your weight trend.
-- A short note for each day.
+- A short note for each day, a share of your calories for each meal, and a net carbs view.
+- Copy an entry to other days. Android also has daily reminders for water, logging and backups.
 - Share your diary as plain text, or export it as CSV.
 
 **Your data**

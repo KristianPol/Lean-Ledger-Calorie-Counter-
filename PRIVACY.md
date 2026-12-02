@@ -1,6 +1,6 @@
 # Privacy policy
 
-LeanLedger, Android app and web app. Last updated 2 December 2026.
+LeanLedger, Android app and web app. Last updated 3 December 2026.
 
 This is a plain-language policy for a small hobby project. It is not legal advice.
 
@@ -30,6 +30,7 @@ On Android this is stored in the app's private storage. On the web it is stored 
 - **Web app files.** The web app is hosted on GitHub Pages. When you open it, GitHub receives your IP address and request details, as described in GitHub's privacy statement.
 - **Android update check.** Only when you tap Check for updates, the app asks GitHub for the newest release of this project. If you choose to install it, the update file is downloaded from GitHub. Nothing about you is sent.
 - **Camera.** Barcode scanning happens on your device. On Android it uses Google's code scanner, part of Google Play services, which reads the camera image on the device. Photos you add as progress photos stay on your device.
+- **Reminders (Android).** If you turn them on, the app asks for the notification permission and sets daily alarms on the phone. Nothing is sent anywhere. Reminder times are saved with your other settings and included in backups.
 - **Steps.** On Android the app can read your step counts from Health Connect, read-only. It stores daily totals on the phone. You can remove access in Health Connect at any time. The web app cannot read Apple Health, so steps are typed in.
 
 ## Backups and sharing

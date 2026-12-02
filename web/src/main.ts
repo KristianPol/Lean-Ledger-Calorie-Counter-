@@ -1,7 +1,7 @@
 import "./style.css";
 import { h, svg, sheet, toast, fmt, fmt1 } from "./dom";
 import {
-  CustomFood, Entry, Food, MEALS, Macros, SavedMeal, ZERO, NUTRIENTS, addDays, diaryText, entryToJson, fromPercent, makeEntry, mealsToCopy,
+  CustomFood, Entry, Food, MEALS, carbsOf, carbsShown, Macros, SavedMeal, ZERO, NUTRIENTS, addDays, diaryText, entryToJson, fromPercent, makeEntry, mealsToCopy,
   newId, oneServing, parseAmount, parseDate, streak, tef, today, total, withGrams,
 } from "./model";
 import {
@@ -77,13 +77,24 @@ function afterChange() { store.keepHistory(); render(); }
 
 // ---------- shared pieces ----------
 
+/** Progress arc drawn as a wave (Material 3 Expressive). The arc starts at the top and runs clockwise. */
+function wavyArc(frac: number, r: number, amp = 2.2, waves = 16): string {
+  if (frac <= 0) return "";
+  const steps = Math.max(2, Math.ceil(frac * 180)), pts: string[] = [];
+  for (let i = 0; i <= steps; i++) {
+    const t = (i / steps) * frac * 2 * Math.PI, rr = r + amp * Math.sin(t * waves);
+    pts.push(`${(90 + rr * Math.sin(t)).toFixed(2)} ${(90 - rr * Math.cos(t)).toFixed(2)}`);
+  }
+  return "M" + pts.join(" L");
+}
+
 function ring(eaten: number, target: number) {
-  const r = 70, c = 2 * Math.PI * r, left = target - eaten;
+  const r = 70, left = target - eaten;
   const frac = Math.max(0, Math.min(1, target > 0 ? eaten / target : 0));
+  const full = frac >= 0.999;
   return svg("svg", { class: "ring", width: 180, height: 180, viewBox: "0 0 180 180", role: "img", "aria-label": `${fmt(Math.abs(left))} kcal ${left >= 0 ? "left" : "over"}` },
     svg("circle", { cx: 90, cy: 90, r, fill: "none", stroke: "var(--track)", "stroke-width": 14 }),
-    svg("circle", { cx: 90, cy: 90, r, fill: "none", stroke: left < 0 ? "var(--danger)" : "var(--primary)", "stroke-width": 14,
-      "stroke-linecap": "round", "stroke-dasharray": `${c * frac} ${c}`, transform: "rotate(-90 90 90)" }),
+    svg("path", { d: wavyArc(full ? 0.9995 : frac, r), fill: "none", stroke: left < 0 ? "var(--danger)" : "var(--primary)", "stroke-width": 14, "stroke-linecap": "round", "stroke-linejoin": "round" }),
     svg("text", { x: 90, y: 94, "font-size": 30, "font-weight": 700 }, document.createTextNode(fmt(Math.abs(left)))),
     svg("text", { x: 90, y: 116, "font-size": 13 }, document.createTextNode(left >= 0 ? "kcal left" : "kcal over")),
   );
@@ -113,7 +124,7 @@ function homeView() {
     out.push(h("div", { class: "card" }, ring(eaten.kcal, g.kcal),
       h("p", { class: "muted", style: undefined }, `Eaten ${fmt(eaten.kcal)} of ${fmt(g.kcal)} kcal`),
       h("div", { class: "macros" }, macroBar("Protein", eaten.protein, g.protein, "var(--protein)"),
-        macroBar("Carbs", eaten.carbs, g.carbs, "var(--carbs)"), macroBar("Fat", eaten.fat, g.fat, "var(--fat)")),
+        macroBar(store.netCarbs ? "Net carbs" : "Carbs", carbsOf(store.entries(date), store.netCarbs), g.carbs, "var(--carbs)"), macroBar("Fat", eaten.fat, g.fat, "var(--fat)")),
       usesBurn(store.settingsFor(date)) && h("p", { class: "muted small" },
         `Burned today (estimate): ${fmt(burn)} kcal on top of resting. ` +
         (store.countTef ? `Digestion ${fmt(store.countedTef(date))}, ` : "") +
@@ -205,15 +216,19 @@ function diaryView() {
 
   const target = store.targetFor(date)?.goal;
   const all = store.entries(date), sum = total(all);
-  out.push(h("p", { class: "muted" }, `${fmt(sum.kcal)}${target ? ` / ${fmt(target.kcal)}` : ""} kcal · P ${fmt(sum.protein)} · C ${fmt(sum.carbs)} · F ${fmt(sum.fat)} g`));
+  out.push(h("p", { class: "muted" }, `${fmt(sum.kcal)}${target ? ` / ${fmt(target.kcal)}` : ""} kcal · P ${fmt(sum.protein)} · ${store.netCarbs ? "Net C" : "C"} ${fmt(carbsOf(all, store.netCarbs))} · F ${fmt(sum.fat)} g`));
 
   for (const meal of MEALS) {
     const items = all.filter(e => e.meal === meal);
+    // A meal goal is a percent of the day's calorie target.
+    const share = store.mealShare(meal), mealGoal = share > 0 && target ? target.kcal * share / 100 : null;
+    const eatenHere = total(items).kcal;
     const card = h("div", { class: "card" }, h("div", { class: "row between" }, h("h2", null, meal),
-      h("span", { class: "muted" }, `${fmt(total(items).kcal)} kcal`)));
+      h("span", { class: mealGoal != null && eatenHere > mealGoal ? "warn" : "muted" },
+        mealGoal != null ? `${fmt(eatenHere)} / ${fmt(mealGoal)} kcal` : `${fmt(eatenHere)} kcal`)));
     for (const e of items) {
       card.append(h("button", { class: "item", onClick: () => editEntry(e) },
-        h("span", { class: "grow" }, e.name, h("div", { class: "muted small" }, e.grams != null ? `${fmt(e.grams)} g` : "Quick add")),
+        h("span", { class: "grow" }, e.name, h("div", { class: "muted small" }, (e.grams != null ? `${fmt(e.grams)} g` : "Quick add") + (store.netCarbs ? ` · Net C ${fmt(carbsShown(e, true))}` : ""))),
         h("span", null, `${fmt(e.macros.kcal)} kcal`)));
     }
     card.append(h("div", { class: "row" },
@@ -261,6 +276,7 @@ function editEntry(e: Entry) {
     if (e.grams != null) body.push(...field("Amount (g or ml)", grams));
     else body.push(...field("Calories", kcal));
     body.push(...field("Meal", meal),
+      h("button", { class: "text", onClick: () => { close(); copyToDays(e); } }, "Copy to other days"),
       h("div", { class: "row pad" },
         h("button", { class: "danger", onClick: () => {
           store.delete(e.id); close(); afterChange();
@@ -280,6 +296,38 @@ function editEntry(e: Entry) {
           store.save({ ...next, meal: num(meal) }); close(); afterChange();
         } }, "Save")));
     return body;
+  });
+}
+
+function mealGoalsSheet() {
+  sheet(close => {
+    const ins = MEALS.map(m => inputEl({ inputmode: "numeric", value: store.mealShare(m) ? String(store.mealShare(m)) : "" }));
+    return [h("h2", null, "Meal goals"), h("p", { class: "muted small" }, "Give each meal a percent of the day's calorie target. The shares add up to at most 100."),
+      ...MEALS.flatMap((m, i) => field(`${m} (% of calories)`, ins[i])),
+      h("div", { class: "row pad" }, h("span", { class: "grow" }), h("button", { onClick: close }, "Cancel"),
+        h("button", { class: "primary", onClick: () => {
+          const v = ins.map(i => num(i).trim() === "" ? 0 : Number(num(i).trim()));
+          if (v.some(x => !Number.isInteger(x) || x < 0 || x > 100)) return err("Each share is a whole number from 0 to 100.");
+          const sum = v.reduce((a, b) => a + b, 0);
+          if (sum > 100) return err(`Shares add up to ${sum}%. At most 100.`);
+          store.setMealShares(Object.fromEntries(MEALS.map((m, i) => [m, v[i]]))); close(); afterChange();
+        } }, "Save"))];
+  });
+}
+
+/** Logs a copy of one entry on other days, from a week back to a week ahead. */
+function copyToDays(e: Entry) {
+  sheet(close => {
+    const days = Array.from({ length: 15 }, (_, i) => addDays(e.date, i - 7)).filter(d => d !== e.date);
+    const boxes = days.map(d => h("input", { type: "checkbox" }) as HTMLInputElement);
+    return [h("h2", null, `Copy ${e.name} to`),
+      ...days.map((d, i) => h("label", { class: "row" }, boxes[i], h("span", { class: "grow" }, dateLabel(d)))),
+      h("div", { class: "row pad" }, h("span", { class: "grow" }), h("button", { onClick: close }, "Cancel"),
+        h("button", { class: "primary", onClick: () => {
+          const picked = days.filter((_, i) => boxes[i].checked);
+          for (const d of picked) store.save({ ...e, id: newId(), date: d });
+          close(); afterChange(); if (picked.length) toast(`Copied to ${picked.length} ${picked.length === 1 ? "day" : "days"}`);
+        } }, "Copy"))];
   });
 }
 
@@ -1004,6 +1052,12 @@ function moreView() {
   out.push(h("div", { class: "card" }, h("h2", null, "Settings"),
     h("label", { class: "row" }, tefBox, h("span", { class: "grow" }, "Count digestion (TEF) as burned calories")),
     h("p", { class: "muted small" }, "Changing this affects today and later days only."),
+    h("label", { class: "row" }, h("input", { type: "checkbox", checked: store.netCarbs, onChange: (e: Event) => {
+      store.netCarbs = (e.target as HTMLInputElement).checked; afterChange(); } }), h("span", { class: "grow" }, "Show net carbs (carbs minus fibre)")),
+    h("p", { class: "muted small" }, "Foods without a fibre value count all their carbs. Your carb target is not changed."),
+    h("div", { class: "row between pad" }, h("span", { class: "muted small" },
+      MEALS.some(m => store.mealShare(m)) ? MEALS.filter(m => store.mealShare(m)).map(m => `${m} ${store.mealShare(m)}%`).join(" · ") : "No meal goals."),
+      h("button", { class: "text", onClick: () => mealGoalsSheet() }, "Meal goals")),
     ...field("Daily water goal (ml)", h("input", { inputmode: "numeric", value: String(store.waterGoal), onChange: (e: Event) => {
       const v = parseAmount((e.target as HTMLInputElement).value);
       if (v == null || !Number.isInteger(v) || v < 250 || v > 10_000) { err("Enter 250 to 10000 ml."); (e.target as HTMLInputElement).value = String(store.waterGoal); return; }

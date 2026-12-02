@@ -91,6 +91,8 @@ function checkData(data: Record<string, Value>) {
     map("weights", (v, k) => need(/^\d{4}-\d{2}-\d{2}$/.test(k) && num(v), "weights"));
     map("water", v => need(num(v), "water"));
     map("notes", v => need(typeof v === "string", "notes"));
+    map("mealGoals", v => need(num(v) && v >= 1 && v <= 100, "mealGoals"));
+    const netV = text("netCarbs"); need(netV == null || netV === "true" || netV === "false", "netCarbs");
     map("steps", v => need(num(v), "steps"));
     const body = text("body"); if (body) { const o = JSON.parse(body); if (o.age != null) need(num(bodyFromJson(o).age), "body"); }
     for (const k of ["deficit", "correction"]) { const s = text(k); if (s != null) need(isFinite(Number(s)), k); }

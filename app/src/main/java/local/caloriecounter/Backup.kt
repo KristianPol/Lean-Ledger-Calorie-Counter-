@@ -136,6 +136,12 @@ private fun checkData(data: Map<String, Any>) {
     for (key in listOf("deficit", "correction")) text(key)?.toDouble()
     for (key in listOf("stepSource", "correctionDate", "lastBackup")) text(key)
     require(text("countTef") in listOf(null, "true", "false")) { "Bad value for countTef." }
+    require(text("netCarbs") in listOf(null, "true", "false")) { "Bad value for netCarbs." }
+    map("mealGoals") { o, k -> require(o.getInt(k) in 1..100) { "Bad meal goal." } }
+    map("reminders") { o, k ->
+        val r = o.getJSONObject(k)
+        require(r.getInt("h") in 0..23 && r.getInt("m") in 0..59) { "Bad reminder time." }
+    }
     for (key in listOf("waterGoal", "fastHours")) require(data[key] == null || data[key] is Int) { "Bad value for $key." }
     require(data["fastStart"] == null || data["fastStart"] is Long) { "Bad value for fastStart." }
 }
