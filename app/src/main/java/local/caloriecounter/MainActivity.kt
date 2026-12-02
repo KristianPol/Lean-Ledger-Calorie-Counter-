@@ -260,6 +260,10 @@ class MainActivity : AppCompatActivity() {
             indicatorInset = 0
             trackThickness = px(width)
             trackColor = getColor(R.color.track)
+            // Expressive wavy progress. The gap keeps the track clear of the moving end.
+            waveAmplitude = px(R.dimen.ring_wave)
+            setWavelength(px(R.dimen.ring_wavelength))
+            indicatorTrackGapSize = px(R.dimen.space_xs)
             setIndicatorColor(
                 if (value > goal) themeColor(this, androidx.appcompat.R.attr.colorError) else getColor(color),
             )

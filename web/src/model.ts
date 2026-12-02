@@ -186,3 +186,22 @@ export function parseFood(product: any): Food | null {
     extra,
   };
 }
+
+/** A food the user created. */
+export interface CustomFood { id: number; food: Food }
+export const customFoodToJson = (c: CustomFood) => {
+  const o: Record<string, unknown> = { id: c.id, name: c.food.name, per100: c.food.per100, extra: c.food.extra };
+  if (c.food.servingGrams != null) o.serving = c.food.servingGrams;
+  return o;
+};
+export const customFoodFromJson = (o: any): CustomFood => ({
+  id: o.id, food: { name: o.name, per100: o.per100, servingGrams: posOrNull(o.serving), extra: o.extra ?? {} },
+});
+
+export const savedMealToJson = (m: SavedMeal) => {
+  const o: Record<string, unknown> = { id: m.id, name: m.name, items: m.items.map(entryToJson) };
+  if (m.recipeServings != null) o.recipeServings = m.recipeServings;
+  return o;
+};
+export const savedMealFromJson = (o: any): SavedMeal =>
+  ({ id: o.id, name: o.name, recipeServings: posOrNull(o.recipeServings), items: o.items.map(entryFromJson) });

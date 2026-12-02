@@ -1,5 +1,6 @@
 import {
-  Entry, Exercise, Macros, SavedMeal, addDays, entryFromJson, entryToJson, parseDate, today, tef, total,
+  CustomFood, Entry, Exercise, Macros, SavedMeal, addDays, customFoodFromJson, customFoodToJson, entryFromJson, entryToJson,
+  parseDate, savedMealFromJson, savedMealToJson, toggled, today, tef, total,
 } from "./model";
 import { Body, bodyFromJson, bodyToJson } from "./nutrition";
 import { DaySettings, dayTarget, daySettingsFromJson, daySettingsToJson, daySteps } from "./days";
@@ -198,8 +199,34 @@ export class Store {
     };
   }
 
-  // ---- Saved meals (kept so Android backups round-trip), backup stamp, offline foods ----
-  savedMeals(): SavedMeal[] { return this.list("meals", (o): SavedMeal => ({ ...o, items: o.items.map(entryFromJson) })); }
+  // ---- My foods, saved meals and recipes, favourites ----
+  customFoods(): CustomFood[] {
+    return this.list("foods", customFoodFromJson).sort((a, b) => a.food.name.toLowerCase().localeCompare(b.food.name.toLowerCase()));
+  }
+  saveCustomFood(c: CustomFood) {
+    this.writeList("foods", [...this.customFoods().filter(x => x.id !== c.id), c].map(customFoodToJson));
+  }
+  deleteCustomFood(id: number) { this.writeList("foods", this.customFoods().filter(x => x.id !== id).map(customFoodToJson)); }
+
+  savedMeals(): SavedMeal[] {
+    return this.list("meals", savedMealFromJson).sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+  }
+  saveMeal(m: SavedMeal) { this.writeList("meals", [...this.savedMeals().filter(x => x.id !== m.id), m].map(savedMealToJson)); }
+  deleteMeal(id: number) { this.writeList("meals", this.savedMeals().filter(x => x.id !== id).map(savedMealToJson)); }
+
+  /** A favourite is a copy with its amount. Editing the original food does not update it. */
+  favourites(): Entry[] {
+    return this.list("favourites", entryFromJson).sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+  }
+  toggleFavourite(food: Entry) { this.writeList("favourites", toggled(this.favourites(), food).map(entryToJson)); }
+
+  /** Override for one weekday, 1 (Monday) to 7 (Sunday). Null removes it. */
+  setWeekdayGoal(day: number, g: Macros | null) {
+    this.freezePast();
+    const o = this.obj("dayGoals"); if (g == null) delete o[String(day)]; else o[String(day)] = g;
+    this.writeObj("dayGoals", o);
+  }
+
   /** The data as it was just before the last restore. Device-only, so it is not in backups. */
   saveSafetyCopy() { this.set("_safetyCopy", JSON.stringify(this.snapshot())); }
   safetyCopy(): Record<string, Value> | null {

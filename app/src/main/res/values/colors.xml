@@ -3,7 +3,7 @@
     <color name="on_primary">#FFFFFF</color>
     <color name="container">#DCEBFF</color>
     <color name="on_container">#002E66</color>
-    <color name="background">#F1F2F5</color>
+    <color name="background">#F3F5FA</color>
     <color name="surface">#FFFFFF</color>
     <color name="on_surface">#16181D</color>
     <color name="on_surface_variant">#575D6B</color>
@@ -13,4 +13,9 @@
     <color name="fat">#7E3FBF</color>
     <color name="protein">#B86E00</color>
     <bool name="light_bars">true</bool>
+    <color name="surface_container">#E4ECFB</color>
+    <color name="surface_container_high">#D5E2FA</color>
+    <color name="tertiary">#7B3FB3</color>
+    <color name="tertiary_container">#F1DBFF</color>
+    <color name="on_tertiary_container">#2D0050</color>
 </resources>

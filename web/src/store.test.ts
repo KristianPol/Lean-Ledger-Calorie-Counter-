@@ -62,3 +62,32 @@ describe("store", () => {
     await expect(readBackup(flipped)).rejects.toThrow();
   });
 });
+
+describe("my foods, meals, favourites, weekday goals", () => {
+  test("round trip through storage and backup", async () => {
+    const s = await Store.open(new MemoryBackend());
+    s.saveCustomFood({ id: 1, food: { name: "Granola", per100: { kcal: 450, protein: 10, carbs: 60, fat: 18 }, servingGrams: 45, extra: {} } });
+    s.saveMeal({ id: 2, name: "Lunch combo", recipeServings: null, items: [entry(3, "")] });
+    s.saveMeal({ id: 4, name: "Stew", recipeServings: 4, items: [entry(5, "")] });
+    s.toggleFavourite(entry(6, today()));
+    expect(s.customFoods()[0].food.servingGrams).toBe(45);
+    expect(s.savedMeals().map(m => m.recipeServings)).toEqual([null, 4]);
+    expect(s.favourites()[0].date).toBe("");
+    s.toggleFavourite(entry(7, today()));
+    expect(s.favourites()).toEqual([]);
+    const data = await readBackup(writeBackup(s.snapshot()));
+    expect(new Store(new MemoryBackend(), data).savedMeals().length).toBe(2);
+    s.deleteMeal(2); s.deleteCustomFood(1);
+    expect(s.savedMeals().length).toBe(1);
+    expect(s.customFoods()).toEqual([]);
+  });
+  test("weekday goal applies to that weekday and is saved for past days", async () => {
+    const s = await Store.open(new MemoryBackend());
+    s.goal = goal; s.body = body;
+    const wd = (new Date().getDay() + 6) % 7 + 1;
+    s.setWeekdayGoal(wd, { ...goal, kcal: 1700 });
+    expect(s.targetFor(today())!.goal.kcal).toBe(1700);
+    s.setWeekdayGoal(wd, null);
+    expect(s.targetFor(today())!.goal.kcal).toBe(2000);
+  });
+});

@@ -91,11 +91,18 @@ fun Context.muted(value: String) = text(value, MaterialR.attr.textAppearanceBody
     setTextColor(context.getColor(R.color.on_surface_variant))
 }
 
-fun Context.heading(value: String) = text(value, MaterialR.attr.textAppearanceTitleMedium)
-    .also { ViewCompat.setAccessibilityHeading(it, true) }
+// Material 3 Expressive: headings use the emphasized (heavier) type styles.
+fun Context.heading(value: String) = text(value).apply {
+    setTextAppearance(MaterialR.style.TextAppearance_Material3_TitleMedium_Emphasized)
+    setTextColor(context.getColor(R.color.on_surface))
+    ViewCompat.setAccessibilityHeading(this, true)
+}
 
-fun Context.title(value: String) = text(value, MaterialR.attr.textAppearanceHeadlineSmall)
-    .also { ViewCompat.setAccessibilityHeading(it, true) }
+fun Context.title(value: String) = text(value).apply {
+    setTextAppearance(MaterialR.style.TextAppearance_Material3_HeadlineSmall_Emphasized)
+    setTextColor(context.getColor(R.color.on_surface))
+    ViewCompat.setAccessibilityHeading(this, true)
+}
 
 fun TextView.centered() = apply { gravity = android.view.Gravity.CENTER }
 
@@ -106,8 +113,8 @@ fun Context.button(
     text = label
     isAllCaps = false
     contentDescription = description
-    minHeight = px(R.dimen.touch)
-    cornerRadius = px(R.dimen.corner)
+    // Taller buttons. The corner radius comes from the Expressive style, which morphs the shape on press.
+    minHeight = px(R.dimen.button_height)
     setOnClickListener { onClick() }
 }
 
@@ -217,7 +224,7 @@ fun Context.screen(
             iconButton(R.drawable.ic_close, "Close") { dialog.onBackPressedDispatcher.onBackPressed() } to wrap(),
             (header ?: title(title)) to weighted(),
         ).apply {
-            setBackgroundColor(getColor(R.color.surface))
+            setBackgroundColor(getColor(R.color.surface_container))
             setPadding(px(R.dimen.space_xs), px(R.dimen.space_s), px(R.dimen.space_m), px(R.dimen.space_s))
         })
         addView(

@@ -1,8 +1,8 @@
 import "./style.css";
 import { h, svg, sheet, toast, fmt, fmt1 } from "./dom";
 import {
-  Entry, Food, MEALS, Macros, ZERO, NUTRIENTS, addDays, diaryText, entryToJson, makeEntry, newId, parseAmount, parseDate,
-  streak, tef, today, total, withGrams,
+  CustomFood, Entry, Food, MEALS, Macros, SavedMeal, ZERO, NUTRIENTS, addDays, diaryText, entryToJson, fromPercent, makeEntry, mealsToCopy,
+  newId, oneServing, parseAmount, parseDate, streak, tef, today, total, withGrams,
 } from "./model";
 import {
   AGES, Activity, Aim, Body, CUSTOM_DEFICIT, CUSTOM_SURPLUS, DEFICITS, FAST_HOURS, HEIGHTS_CM, SURPLUSES, WEIGHTS_KG,
@@ -14,6 +14,8 @@ import { Store } from "./store";
 import { readBackup, writeBackup } from "./backup";
 import { barcodeFood, searchFoods } from "./api";
 import { startScan } from "./scan";
+import { diaryCsv, weightsCsv } from "./csv";
+import { weekSummary, weightTrend } from "./insights";
 import { distinctFoods, matches, matchScore, ranked } from "./search";
 import { COMMON_FOODS, SPORTS, STEPS_WARNING, burned, commonFoods, countsAsSteps, history } from "./suggestions";
 
@@ -23,7 +25,7 @@ const TABS: [Tab, string][] = [["home", "Home"], ["diary", "Diary"], ["log", "Lo
 let store: Store;
 let backend: IdbBackend;
 let persisted: boolean | null = null;
-const ui = { tab: "home" as Tab, date: today(), meal: MEALS[0], query: "", online: [] as Food[], status: "", updateReady: null as null | (() => void) };
+const ui = { range: 7, tab: "home" as Tab, date: today(), meal: MEALS[0], query: "", online: [] as Food[], status: "", updateReady: null as null | (() => void) };
 const root = () => document.getElementById("app")!;
 
 // ---------- helpers ----------
@@ -107,8 +109,20 @@ function homeView() {
       target.atMinimum && h("p", { class: "muted small" }, "Target is held at a minimum level.")));
   }
 
+  const reminder = backupReminder();
+  if (reminder) out.splice(1, 0, reminder);
   out.push(waterCard(date), stepsCard(date), streakCard(), fastCard());
   return out;
+}
+
+/** Browser data can be wiped, so ask for a backup when there is data and none in the last 7 days. */
+function backupReminder() {
+  if (!store.allEntries().length && !store.weights().length) return null;
+  const last = store.lastBackup;
+  const days = last ? Math.round((parseDate(today()).getTime() - parseDate(last).getTime()) / 86_400_000) : Infinity;
+  if (days < 7) return null;
+  return h("div", { class: "banner" }, last ? `Your last backup was ${days} days ago. ` : "You have not made a backup yet. ",
+    "Browser data can be erased.", h("div", { class: "pad" }, h("button", { class: "primary", onClick: () => exportBackup() }, "Back up now")));
 }
 
 function waterCard(date: string) {
@@ -190,7 +204,10 @@ function diaryView() {
         h("span", { class: "grow" }, e.name, h("div", { class: "muted small" }, e.grams != null ? `${fmt(e.grams)} g` : "Quick add")),
         h("span", null, `${fmt(e.macros.kcal)} kcal`)));
     }
-    card.append(h("button", { class: "text", onClick: () => { ui.meal = meal; ui.tab = "log"; render(); } }, "+ Add food"));
+    card.append(h("div", { class: "row" },
+      h("button", { class: "text", onClick: () => { ui.meal = meal; ui.tab = "log"; render(); } }, "+ Add food"),
+      h("button", { class: "text", onClick: () => copyMeal(meal) }, "Copy from…"),
+      items.length > 0 && h("button", { class: "text", onClick: () => saveAsMeal(meal, items) }, "Save as meal")));
     out.push(card);
   }
 
@@ -302,12 +319,29 @@ function logView() {
       list.append(h("div", { class: "muted small pad" }, title));
       foods.slice(0, 30).forEach(f => list.append(foodRow(f)));
     };
+    const mine = store.customFoods().map(c => c.food);
+    const meals = store.savedMeals();
+    const mealRows = (ms: SavedMeal[]) => {
+      if (!ms.length) return;
+      list.append(h("div", { class: "muted small pad" }, "Saved meals and recipes"));
+      ms.forEach(m => list.append(h("button", { class: "item", onClick: () => mealSheet(m) },
+        h("span", { class: "grow" }, m.name, h("div", { class: "muted small" }, m.recipeServings ? `Recipe, ${m.recipeServings} servings` : `${m.items.length} items`)),
+        h("span", { class: "muted" }, "›"))));
+    };
     if (query.trim()) {
-      const local = distinctFoods(ranked([...recent, ...COMMON_FOODS, ...cache].filter(f => matches(f.name, query)), query, f => f.name));
+      const local = distinctFoods(ranked([...mine, ...recent, ...COMMON_FOODS, ...cache].filter(f => matches(f.name, query)), query, f => f.name));
+      mealRows(meals.filter(m => matches(m.name, query)));
       section("On this phone", local);
       section("Online", distinctFoods(ranked(ui.online, query, f => f.name)).filter(f => !local.some(l => l.name === f.name && l.per100.kcal === f.per100.kcal)));
       if (!list.childNodes.length) list.append(h("p", { class: "muted" }, "No matches yet. Press Search to look online."));
     } else {
+      const favs = store.favourites().filter(f => f.grams != null);
+      if (favs.length) {
+        list.append(h("div", { class: "muted small pad" }, "Favourites"));
+        favs.forEach(f => list.append(foodRow(foodFromEntry(f), f.grams!)));
+      }
+      section("My foods", mine);
+      mealRows(meals);
       section("Recent", recent);
       section("Often logged", frequent.filter(f => !recent.slice(0, 5).includes(f)).slice(0, 5));
       section("Common foods", commonFoods(ui.meal));
@@ -333,22 +367,22 @@ function logView() {
   out.push(h("div", { class: "card" }, h("div", { class: "row" }, h("div", { class: "grow" }, form), h("div", null, mealSel)),
     h("div", { class: "row pad" }, h("button", { class: "grow", onClick: () => quickAdd() }, "Quick add"),
       h("button", { class: "grow", onClick: () => scanSheet() }, "Scan barcode"),
-      h("button", { class: "grow", onClick: () => barcodeSheet() }, "Type barcode"))), status, list);
+      h("button", { class: "grow", onClick: () => barcodeSheet() }, "Type barcode")),
+    h("div", { class: "row pad" }, h("button", { class: "grow", onClick: () => myFoods() }, "My foods"))), status, list);
   fill();
   return out;
 }
 
-function foodRow(f: Food) {
-  return h("button", { class: "item", onClick: () => amountSheet(f) },
+function foodRow(f: Food, startGrams?: number) {
+  return h("button", { class: "item", onClick: () => amountSheet(f, startGrams) },
     h("span", { class: "grow" }, f.name, h("div", { class: "muted small" }, `${fmt(f.per100.kcal)} kcal per 100 g`)),
     h("span", { class: "muted" }, "›"));
 }
 
-function amountSheet(food: Food) {
+function amountSheet(food: Food, startGrams?: number) {
   sheet(close => {
-    const unit = food.servingGrams ? "servings" : "g";
-    let useServings = !!food.servingGrams;
-    const amount = inputEl({ value: useServings ? "1" : "100" });
+    let useServings = !!food.servingGrams && startGrams == null;
+    const amount = inputEl({ value: startGrams != null ? fmt1(startGrams) : useServings ? "1" : "100" });
     const meal = selectEl(MEALS.map(m => [m, m]), ui.meal);
     const preview = h("p", { class: "muted" });
     const grams = () => { const a = parseAmount(num(amount)); return a == null ? null : useServings ? a * food.servingGrams! : a; };
@@ -364,10 +398,14 @@ function amountSheet(food: Food) {
         useServings = s as boolean; (amount as HTMLInputElement).value = useServings ? "1" : fmt(food.servingGrams!);
         (ev.target as HTMLElement).parentElement!.querySelectorAll("button").forEach(b => b.classList.toggle("on", b === ev.target)); update();
       } }, label as string))) : null;
-    void unit;
     update();
     const nutrients = NUTRIENTS.filter(n => food.extra[n.key] != null);
-    return [h("h2", null, food.name), unitBtns, ...field("Amount", amount), ...field("Meal", meal), preview,
+    const isFav = () => store.favourites().some(f => f.name.toLowerCase() === food.name.toLowerCase());
+    const star = h("button", { class: "text", "aria-label": "Favourite", onClick: () => {
+      const g = grams(); if (!g || g <= 0) return err("Enter an amount first.");
+      store.toggleFavourite(entryFor(food, g, "", "")); star.textContent = isFav() ? "★ Favourite" : "☆ Favourite";
+    } }, isFav() ? "★ Favourite" : "☆ Favourite");
+    return [h("div", { class: "row between" }, h("h2", null, food.name), star), unitBtns, ...field("Amount", amount), ...field("Meal", meal), preview,
       nutrients.length > 0 && h("details", null, h("summary", { class: "muted small" }, "More nutrients per 100 g"),
         ...nutrients.map(n => h("div", { class: "small muted" }, `${n.label}: ${fmt1(food.extra[n.key] * n.perGram)} ${n.unit}`))),
       h("div", { class: "row pad" }, h("span", { class: "grow" }), h("button", { onClick: close }, "Cancel"),
@@ -456,6 +494,155 @@ function barcodeSheet() {
   });
 }
 
+// ---------- My foods, saved meals, recipes, copy meal ----------
+
+function copyMeal(meal: string) {
+  sheet(close => {
+    const past = mealsToCopy(store.allEntries(), ui.date, meal);
+    return [h("h2", null, `Copy into ${meal}`), !past.length && h("p", { class: "muted" }, "No earlier meals to copy."),
+      ...past.map(p => h("button", { class: "item", onClick: () => {
+        p.items.forEach(e => store.save({ ...e, id: newId(), date: ui.date, meal }));
+        close(); toast(`Copied ${p.items.length} items`); afterChange();
+      } }, h("span", { class: "grow" }, `${dateLabel(p.date)}, ${p.meal}`,
+        h("div", { class: "muted small" }, p.items.map(i => i.name).join(", "))), h("span", null, `${fmt(total(p.items).kcal)} kcal`))),
+      h("button", { class: "text block", onClick: close }, "Close")];
+  });
+}
+
+function saveAsMeal(meal: string, items: Entry[]) {
+  sheet(close => {
+    const name = inputEl({ inputmode: "text", value: meal });
+    const servings = inputEl({ placeholder: "Servings (recipe only)" });
+    const save = (recipe: boolean) => {
+      const n = name instanceof HTMLInputElement ? name.value.trim() : "";
+      const sv = recipe ? parseAmount(num(servings)) : null;
+      if (!n) return err("Enter a name.");
+      if (recipe && (!sv || sv <= 0 || sv > 1000)) return err("Enter how many servings the recipe makes.");
+      store.saveMeal({ id: newId(), name: n, recipeServings: sv, items: items.map(i => ({ ...i, id: newId(), date: "", meal: "" })) });
+      close(); toast(recipe ? "Recipe saved" : "Meal saved");
+    };
+    return [h("h2", null, "Save these items"), ...field("Name", name),
+      h("p", { class: "muted small" }, "A saved meal logs each item again. A recipe logs one serving of the whole dish."),
+      h("button", { class: "primary block", onClick: () => save(false) }, "Save as meal"),
+      ...field("Servings", servings), h("button", { class: "block pad", onClick: () => save(true) }, "Save as recipe"),
+      h("button", { class: "text block", onClick: close }, "Cancel")];
+  });
+}
+
+function mealSheet(m: SavedMeal) {
+  sheet(close => {
+    const meal = selectEl(MEALS.map(x => [x, x]), ui.meal);
+    const serv = inputEl({ value: "1" });
+    const body: (Node | false)[] = [h("h2", null, m.name),
+      h("p", { class: "muted small" }, m.items.map(i => i.name).join(", ")),
+      ...field("Meal", meal)];
+    if (m.recipeServings) {
+      const one = oneServing(m);
+      body.push(...field(`Servings eaten (recipe makes ${m.recipeServings})`, serv),
+        h("p", { class: "muted small" }, `One serving: ${fmt(one.macros.kcal)} kcal`));
+    } else body.push(h("p", { class: "muted small" }, `Total: ${fmt(total(m.items).kcal)} kcal`));
+    body.push(h("div", { class: "row pad" },
+      h("button", { class: "danger", onClick: () => { store.deleteMeal(m.id); close(); render(); } }, "Delete"), h("span", { class: "grow" }),
+      h("button", { class: "primary", onClick: () => {
+        ui.meal = num(meal);
+        if (m.recipeServings) {
+          const n = parseAmount(num(serv)); if (!n || n <= 0) return err("Enter the servings you ate.");
+          const one = oneServing(m);
+          store.save({ ...one, id: newId(), date: ui.date, meal: ui.meal, grams: one.grams == null ? null : one.grams * n,
+            macros: { kcal: one.macros.kcal * n, protein: one.macros.protein * n, carbs: one.macros.carbs * n, fat: one.macros.fat * n },
+            extra: Object.fromEntries(Object.entries(one.extra).map(([k, v]) => [k, v * n])) });
+        } else m.items.forEach(i => store.save({ ...i, id: newId(), date: ui.date, meal: ui.meal }));
+        close(); toast(`Added to ${ui.meal}`); afterChange();
+      } }, "Add to diary")));
+    return body;
+  });
+}
+
+function myFoods() {
+  sheet(close => {
+    const foods = store.customFoods();
+    return [h("div", { class: "row between" }, h("h2", null, "My foods"), h("button", { class: "primary", onClick: () => { close(); editFood(null); } }, "+ New food")),
+      !foods.length && h("p", { class: "muted" }, "Create foods that are not in the database, like a home recipe or a local product."),
+      ...foods.map(c => h("div", { class: "item" },
+        h("button", { class: "text grow", onClick: () => { close(); amountSheet(c.food); } }, c.food.name),
+        h("button", { class: "text", onClick: () => { close(); editFood(c); } }, "Edit"))),
+      h("button", { class: "text block", onClick: close }, "Close")];
+  });
+}
+
+function editFood(existing: CustomFood | null) {
+  sheet(close => {
+    const f = existing?.food;
+    const name = inputEl({ inputmode: "text", value: f?.name ?? "" });
+    const v = [f?.per100.kcal, f?.per100.protein, f?.per100.carbs, f?.per100.fat, f?.servingGrams]
+      .map(x => inputEl({ value: x != null ? fmt1(x) : "" }));
+    return [h("h2", null, existing ? "Edit food" : "New food"), h("p", { class: "muted small" }, "Enter values per 100 g (or 100 ml)."),
+      ...field("Name", name), ...field("Calories per 100 g", v[0]), ...field("Protein (g)", v[1]), ...field("Carbs (g)", v[2]),
+      ...field("Fat (g)", v[3]), ...field("One serving in grams (optional)", v[4]),
+      h("div", { class: "row pad" },
+        existing && h("button", { class: "danger", onClick: () => { store.deleteCustomFood(existing.id); close(); render(); } }, "Delete"),
+        h("span", { class: "grow" }), h("button", { onClick: close }, "Cancel"),
+        h("button", { class: "primary", onClick: () => {
+          const n = num(name).trim();
+          const vals = v.slice(0, 4).map(x => (num(x).trim() === "" ? (x === v[0] ? null : 0) : parseAmount(num(x))));
+          const serving = num(v[4]).trim() === "" ? null : parseAmount(num(v[4]));
+          if (!n) return err("Enter a name.");
+          if (vals.some(x => x == null) || !(vals[0]! >= 0) || vals[0]! > 1000) return err("Enter calories per 100 g (0 to 1000).");
+          if (serving === 0 || (num(v[4]).trim() !== "" && serving == null)) return err("Serving size must be above 0.");
+          store.saveCustomFood({ id: existing?.id ?? newId(), food: { name: n, servingGrams: serving, extra: f?.extra ?? {},
+            per100: { kcal: vals[0]!, protein: vals[1]!, carbs: vals[2]!, fat: vals[3]! } } });
+          close(); toast("Saved"); render();
+        } }, "Save"))];
+  });
+}
+
+// ---------- Targets by weekday ----------
+
+const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+
+function weekdayTargets() {
+  sheet(close => [h("h2", null, "Targets by weekday"),
+    h("p", { class: "muted small" }, "A weekday target is a fixed number and replaces the every-day target for that weekday."),
+    ...WEEKDAYS.map((name, i) => {
+      const own = store.weekdayGoal(i + 1);
+      return h("button", { class: "item", onClick: () => { close(); macroSheet(name, own ?? store.goal, g => { store.setWeekdayGoal(i + 1, g); afterChange(); },
+        own ? () => { store.setWeekdayGoal(i + 1, null); afterChange(); } : null); } },
+        h("span", { class: "grow" }, name), h("span", { class: "muted" }, own ? `${fmt(own.kcal)} kcal` : "Every day"));
+    }),
+    h("button", { class: "text block", onClick: close }, "Close")]);
+}
+
+/** Targets in grams, or as percentages of calories. */
+function macroSheet(title: string, start: Macros | null, onSave: (g: Macros) => void, onReset: (() => void) | null) {
+  sheet(close => {
+    let percent = false;
+    const g = start ?? { kcal: 2000, protein: 120, carbs: 220, fat: 65 };
+    const kcal = inputEl({ value: String(Math.round(g.kcal)) });
+    const labels = ["Protein", "Carbs", "Fat"], perG = [4, 4, 9], grams = [g.protein, g.carbs, g.fat];
+    const boxes = labels.map((_, i) => inputEl({ value: String(Math.round(grams[i])) }));
+    const labelEls = labels.map(l => h("label", null, `${l} (g)`));
+    const toggle = h("div", { class: "seg" }, ...["Grams", "Percent of calories"].map((t, i) => h("button", { class: i === 0 ? "on" : "", onClick: (e: Event) => {
+      const wantPercent = i === 1; if (wantPercent === percent) return;
+      const energy = parseAmount(num(kcal)) ?? g.kcal;
+      boxes.forEach((b, k) => { const v = parseAmount(num(b)) ?? 0; (b as HTMLInputElement).value = String(Math.round(wantPercent ? v * perG[k] / energy * 100 : v * energy / 100 / perG[k])); });
+      percent = wantPercent; labelEls.forEach((l, k) => { l.textContent = `${labels[k]} (${percent ? "%" : "g"})`; });
+      (e.target as HTMLElement).parentElement!.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === e.target));
+    } }, t)));
+    return [h("h2", null, title), toggle, ...field("Calories", kcal), ...boxes.flatMap((b, i) => [labelEls[i], b]),
+      h("div", { class: "row pad" }, onReset && h("button", { class: "danger", onClick: () => { onReset(); close(); } }, "Use every-day"),
+        h("span", { class: "grow" }), h("button", { onClick: close }, "Cancel"),
+        h("button", { class: "primary", onClick: () => {
+          const energy = parseAmount(num(kcal)); const parsed = boxes.map(b => parseAmount(num(b)));
+          if (!energy || energy <= 0 || parsed.some(x => x == null)) return err("Enter calories and amounts above 0.");
+          const v = parsed as number[];
+          const sum = v[0] + v[1] + v[2];
+          if (percent && Math.abs(sum - 100) > 1) return err(`The three percentages must add up to 100. Now: ${fmt(sum)}.`);
+          onSave(percent ? fromPercent(energy, v[0], v[1], v[2]) : { kcal: energy, protein: v[0], carbs: v[1], fat: v[2] });
+          close(); toast("Targets saved");
+        } }, "Save"))];
+  });
+}
+
 // ---------- Progress ----------
 
 function progressView() {
@@ -472,6 +659,7 @@ function progressView() {
       store.setWeight(d, kg); afterChange();
     } }, "Save weight")));
 
+  out.push(weekCard(), calorieChartCard());
   if (weights.length >= 2) out.push(h("div", { class: "card" }, h("h2", null, "Weight"), chart([...weights].reverse().slice(-60))));
   const card = h("div", { class: "card" }, h("h2", null, "History"));
   if (!weights.length) card.append(h("p", { class: "muted" }, "No weigh-ins yet."));
@@ -483,13 +671,47 @@ function progressView() {
   return out;
 }
 
+function weekCard() {
+  const w = weekSummary(Array.from({ length: 7 }, (_, i) => store.dayLog(addDays(today(), -i))));
+  const line = (label: string, v: string, n: number) => h("div", { class: "row between pad" }, h("span", null, label), h("span", { class: "muted" }, n ? `${v} (${n} ${n === 1 ? "day" : "days"})` : "No data"));
+  return h("div", { class: "card" }, h("h2", null, "Last 7 days"),
+    line("Calories a day", w.kcal == null ? "" : `${fmt(w.kcal)} kcal`, w.foodDays),
+    line("Protein a day", w.protein == null ? "" : `${fmt(w.protein)} g`, w.foodDays),
+    line("Steps a day", w.steps == null ? "" : fmt(w.steps), w.stepDays),
+    line("Water a day", w.water == null ? "" : `${fmt(w.water)} ml`, w.waterDays),
+    h("div", { class: "row between pad" }, h("span", null, "Exercise burned"), h("span", { class: "muted" }, `${fmt(w.exerciseKcal)} kcal`)),
+    h("p", { class: "muted small" }, "Averages count only days that have data."));
+}
+
+function calorieChartCard() {
+  const card = h("div", { class: "card" }, h("h2", null, "Calories"));
+  const seg = h("div", { class: "seg" }, ...[7, 30].map(n => h("button", { class: n === ui.range ? "on" : "", onClick: () => { ui.range = n; render(); } }, `${n} days`)));
+  const days = Array.from({ length: ui.range }, (_, i) => store.dayLog(addDays(today(), i - ui.range + 1)));
+  const eaten = days.map(d => total(d.entries).kcal);
+  const logged = eaten.filter(k => k > 0);
+  const W = 300, H = 120, gap = ui.range > 7 ? 1 : 4, bw = (W - gap * (days.length - 1)) / days.length;
+  const max = Math.max(1, ...eaten, ...days.map(d => d.goal?.kcal ?? 0));
+  const bars = days.flatMap((d, i) => {
+    const x = i * (bw + gap), hh = (eaten[i] / max) * (H - 16), over = d.goal != null && eaten[i] > d.goal.kcal;
+    const out: SVGElement[] = [svg("rect", { x, y: H - 14 - hh, width: bw, height: Math.max(hh, 0), rx: 2, fill: over ? "var(--danger)" : "var(--primary)" })];
+    if (d.goal) out.push(svg("rect", { x, y: H - 14 - (d.goal.kcal / max) * (H - 16), width: bw, height: 2, fill: "var(--muted)" }));
+    return out;
+  });
+  card.append(seg, svg("svg", { class: "chart", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `Calories eaten over the last ${ui.range} days` },
+    ...bars, svg("text", { x: 0, y: H - 2 }, document.createTextNode(dateLabel(days[0].date))), svg("text", { x: W - 28, y: H - 2 }, document.createTextNode("Today"))),
+    h("p", { class: "muted small" }, logged.length ? `Average on logged days: ${fmt(logged.reduce((a, b) => a + b, 0) / logged.length)} kcal. Grey marks are targets; red bars are over target.` : "Nothing logged in this period."));
+  return card;
+}
+
 function chart(points: [string, number][]) {
   const W = 300, H = 120, pad = 14;
-  const vals = points.map(p => p[1]), lo = Math.min(...vals), hi = Math.max(...vals), span = hi - lo || 1;
-  const xy = points.map((p, i) => [pad + (i / (points.length - 1)) * (W - 2 * pad), H - pad - ((p[1] - lo) / span) * (H - 2 * pad)]);
-  return svg("svg", { class: "chart", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `Weight from ${fmt1(vals[0])} to ${fmt1(vals[vals.length - 1])} kg` },
-    svg("polyline", { points: xy.map(p => p.join(",")).join(" ") }),
-    ...xy.map(p => svg("circle", { cx: p[0], cy: p[1], r: 2.5 })),
+  const trend = weightTrend(points).map(p => p[1]);
+  const vals = points.map(p => p[1]), lo = Math.min(...vals, ...trend), hi = Math.max(...vals, ...trend), span = hi - lo || 1;
+  const at = (v: number, i: number) => [pad + (i / (points.length - 1)) * (W - 2 * pad), H - pad - ((v - lo) / span) * (H - 2 * pad)];
+  const xy = points.map((p, i) => at(p[1], i)), tr = trend.map(at);
+  return svg("svg", { class: "chart", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `Weight from ${fmt1(vals[0])} to ${fmt1(vals[vals.length - 1])} kg, smoothed trend ${fmt1(trend[trend.length - 1])} kg` },
+    svg("polyline", { points: tr.map(p => p.join(",")).join(" "), "stroke-width": 3 }),
+    ...xy.map(p => svg("circle", { cx: p[0], cy: p[1], r: 2, opacity: 0.5 })),
     svg("text", { x: 2, y: 10 }, document.createTextNode(`${fmt1(hi)} kg`)), svg("text", { x: 2, y: H - 2 }, document.createTextNode(`${fmt1(lo)} kg`)));
 }
 
@@ -502,7 +724,11 @@ function moreView() {
   const t = store.goal;
   out.push(h("div", { class: "card" }, h("h2", null, "Targets"),
     t ? h("p", { class: "muted" }, `${fmt(t.kcal)} kcal · P ${fmt(t.protein)} · C ${fmt(t.carbs)} · F ${fmt(t.fat)} g`) : h("p", { class: "muted" }, "Not set."),
-    h("button", { class: "block", onClick: () => quiz() }, t ? "Redo setup quiz" : "Start setup quiz")));
+    h("button", { class: "block", onClick: () => quiz() }, t ? "Redo setup quiz" : "Start setup quiz"),
+    t && h("div", { class: "pad" }), t && h("div", { class: "row" },
+      h("button", { class: "grow", onClick: () => macroSheet("Every-day target", t, g => { store.goal = g; store.deficit = null; afterChange(); }, null) }, "Edit numbers"),
+      h("button", { class: "grow", onClick: () => weekdayTargets() }, "By weekday")),
+    t && h("p", { class: "muted small" }, "Editing the numbers makes the target a fixed number.")));
 
   const tefBox = h("input", { type: "checkbox", checked: store.countTef, style: undefined, onChange: (e: Event) => { store.countTef = (e.target as HTMLInputElement).checked; afterChange(); } });
   out.push(h("div", { class: "card" }, h("h2", null, "Settings"),
@@ -522,6 +748,9 @@ function moreView() {
     h("button", { class: "primary block", onClick: () => exportBackup() }, "Export backup"),
     h("div", { class: "pad" }),
     h("button", { class: "block", onClick: () => restorePick() }, "Restore from backup"),
+    h("div", { class: "pad" }),
+    h("div", { class: "row" }, h("button", { class: "grow", onClick: () => saveFile(`leanledger-diary-${today()}.csv`, diaryCsv(store.allEntries()), "text/csv") }, "Diary CSV"),
+      h("button", { class: "grow", onClick: () => saveFile(`leanledger-weights-${today()}.csv`, weightsCsv(store.weights()), "text/csv") }, "Weights CSV")),
     safety && h("div", { class: "pad" }, h("button", { class: "block", onClick: () => undoRestore() }, "Undo last restore"))));
 
   if (/Android/i.test(navigator.userAgent)) {
@@ -541,19 +770,30 @@ function moreView() {
   return out;
 }
 
+/** Hands a file to the share sheet where there is one (iPhone), otherwise downloads it. Returns false if cancelled. */
+async function saveFile(name: string, data: BlobPart, type: string): Promise<boolean> {
+  try {
+    const file = new File([data], name, { type });
+    if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file], title: name });
+    else {
+      const url = URL.createObjectURL(file);
+      const a = h("a", { href: url, download: name }); document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    }
+    return true;
+  } catch (e) {
+    if (!(e instanceof DOMException && e.name === "AbortError")) err("Could not save the file.");
+    return false;
+  }
+}
+
 async function exportBackup() {
   try {
     const bytes = writeBackup(store.snapshot());
     await readBackup(bytes); // read back to check it
-    const name = `leanledger-${today()}.zip`;
-    const file = new File([bytes as BlobPart], name, { type: "application/zip" });
-    if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file], title: name });
-    else {
-      const a = h("a", { href: URL.createObjectURL(file), download: name }); document.body.append(a); a.click(); a.remove();
-    }
+    if (!(await saveFile(`leanledger-${today()}.zip`, bytes as BlobPart, "application/zip"))) return;
     store.lastBackup = today(); toast("Backup saved. Keep the file somewhere outside this phone."); render();
   } catch (e) {
-    if (e instanceof DOMException && e.name === "AbortError") return; // share sheet closed
     err("Backup failed: " + (e instanceof Error ? e.message : "unknown error"));
   }
 }
