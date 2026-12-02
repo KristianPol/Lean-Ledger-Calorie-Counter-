@@ -15,7 +15,19 @@ import { readBackup, writeBackup } from "./backup";
 import { barcodeFood, searchFoods } from "./api";
 import { startScan } from "./scan";
 import { diaryCsv, weightsCsv } from "./csv";
-import { weekSummary, weightTrend } from "./insights";
+import { renderMarkdown } from "./md";
+import privacyMd from "../../PRIVACY.md?raw";
+import termsMd from "../../TERMS.md?raw";
+import thirdPartyMd from "../../THIRD_PARTY.md?raw";
+import securityMd from "../../SECURITY.md?raw";
+import {
+  COMPLETE_DAY_KCAL, CORRECTION_MINIMUM, CORRECTION_WAIT_DAYS, ESTIMATE_DAYS, MIN_FOOD_DAYS, MIN_WEIGH_INS, MIN_WEIGH_SPAN,
+  estimateMaintenance, losingTooFast, nextCorrection, plausible, weekSummary, weightTrend,
+} from "./insights";
+import {
+  COMMON_LIFTS, Lift, MAX_SET_KG, MAX_SET_REPS, MEASURES, MEASURE_CM, Workout, lastTime, liftNames, liftProgress, measureSummary,
+  records, setCount, workoutVolume,
+} from "./training";
 import { distinctFoods, matches, matchScore, ranked } from "./search";
 import { COMMON_FOODS, SPORTS, STEPS_WARNING, burned, commonFoods, countsAsSteps, history } from "./suggestions";
 
@@ -221,8 +233,23 @@ function diaryView() {
   exCard.append(h("button", { class: "text", onClick: () => addExercise(date) }, "+ Add exercise"));
   out.push(exCard);
 
+  const note = store.note(date);
+  out.push(h("div", { class: "card" }, h("h2", null, "Note"),
+    h("p", { class: note ? "" : "muted" }, note || "Nothing written for this day."),
+    h("button", { class: "text", onClick: () => noteSheet(date, note) }, note ? "Edit note" : "+ Add note")));
   out.push(h("button", { class: "block", onClick: () => shareDiary() }, "Share diary as text"));
   return out;
+}
+
+function noteSheet(date: string, current: string) {
+  sheet(close => {
+    const box = h("textarea", { rows: 4, maxlength: 2000, "aria-label": "Note" }) as HTMLTextAreaElement;
+    box.value = current;
+    return [h("h2", null, `Note, ${dateLabel(date)}`), box,
+      h("div", { class: "row pad" }, current && h("button", { class: "danger", onClick: () => { store.setNote(date, ""); close(); render(); } }, "Delete"),
+        h("span", { class: "grow" }), h("button", { onClick: close }, "Cancel"),
+        h("button", { class: "primary", onClick: () => { store.setNote(date, box.value); close(); render(); } }, "Save"))];
+  });
 }
 
 function editEntry(e: Entry) {
@@ -659,12 +686,15 @@ function progressView() {
       store.setWeight(d, kg); afterChange();
     } }, "Save weight")));
 
-  out.push(weekCard(), calorieChartCard());
+  out.push(weekCard(), estimateCard(), calorieChartCard(), workoutsCard(), measurementsCard());
   if (weights.length >= 2) out.push(h("div", { class: "card" }, h("h2", null, "Weight"), chart([...weights].reverse().slice(-60))));
+  if (store.photoDates().length >= 2) out.push(h("div", { class: "card row between" }, h("span", null, "Progress photos"),
+    h("button", { onClick: () => compareSheet() }, "Compare")));
   const card = h("div", { class: "card" }, h("h2", null, "History"));
   if (!weights.length) card.append(h("p", { class: "muted" }, "No weigh-ins yet."));
   for (const [d, kg] of weights.slice(0, 30)) {
     card.append(h("div", { class: "item" }, h("span", { class: "grow" }, dateLabel(d)), h("span", null, `${fmt1(kg)} kg`),
+      h("button", { class: "text", onClick: () => photoSheet(d) }, store.hasPhoto(d) ? "Photo" : "+ Photo"),
       h("button", { class: "danger icon", "aria-label": `Delete weight of ${d}`, onClick: () => { store.setWeight(d, null); afterChange(); } }, "✕")));
   }
   out.push(card);
@@ -713,6 +743,246 @@ function chart(points: [string, number][]) {
     svg("polyline", { points: tr.map(p => p.join(",")).join(" "), "stroke-width": 3 }),
     ...xy.map(p => svg("circle", { cx: p[0], cy: p[1], r: 2, opacity: 0.5 })),
     svg("text", { x: 2, y: 10 }, document.createTextNode(`${fmt1(hi)} kg`)), svg("text", { x: 2, y: H - 2 }, document.createTextNode(`${fmt1(lo)} kg`)));
+}
+
+// ---------- Progress photos ----------
+
+/** Shrinks a camera photo to at most 1280 px on the long side, as JPEG, so storage and backups stay small. */
+async function shrinkPhoto(file: File): Promise<Uint8Array> {
+  const bmp = await createImageBitmap(file);
+  const scale = Math.min(1, 1280 / Math.max(bmp.width, bmp.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(bmp.width * scale); canvas.height = Math.round(bmp.height * scale);
+  canvas.getContext("2d")!.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+  const blob = await new Promise<Blob | null>(ok => canvas.toBlob(ok, "image/jpeg", 0.85));
+  if (!blob) throw new Error("This picture cannot be used.");
+  return new Uint8Array(await blob.arrayBuffer());
+}
+
+async function photoImg(date: string, alt: string) {
+  const bytes = await store.photo(date);
+  if (!bytes) return h("p", { class: "muted" }, "No photo.");
+  const url = URL.createObjectURL(new Blob([bytes as BlobPart]));
+  const img = h("img", { src: url, alt, class: "photo" });
+  img.addEventListener("load", () => URL.revokeObjectURL(url));
+  return img;
+}
+
+function photoSheet(date: string) {
+  sheet(close => {
+    const holder = h("div");
+    if (store.hasPhoto(date)) photoImg(date, `Progress photo for ${date}`).then(i => holder.append(i));
+    const pick = h("input", { type: "file", accept: "image/*", class: "hidden", onChange: async (e: Event) => {
+      const f = (e.target as HTMLInputElement).files?.[0]; if (!f) return;
+      try { await store.setPhoto(date, await shrinkPhoto(f)); close(); toast("Photo saved"); render(); }
+      catch (x) { err(x instanceof Error ? x.message : "This picture cannot be used."); }
+    } });
+    return [h("h2", null, `Photo, ${dateLabel(date)}`), holder, pick,
+      h("div", { class: "row pad" }, store.hasPhoto(date) && h("button", { class: "danger", onClick: async () => {
+        await store.removePhoto(date); close(); render(); } }, "Remove"), h("span", { class: "grow" }),
+        h("button", { onClick: close }, "Close"), h("button", { class: "primary", onClick: () => pick.click() }, store.hasPhoto(date) ? "Replace" : "Take or choose")),
+      h("p", { class: "muted small" }, "Photos stay on this phone and are included in backups.")];
+  });
+}
+
+function compareSheet() {
+  sheet(close => {
+    const dates = store.photoDates();
+    const a = selectEl(dates.map(d => [d, dateLabel(d)]), dates[0]);
+    const b = selectEl(dates.map(d => [d, dateLabel(d)]), dates[dates.length - 1]);
+    const left = h("div", { class: "grow" }), right = h("div", { class: "grow" });
+    const show = async () => {
+      left.replaceChildren(await photoImg(num(a), `Photo ${num(a)}`));
+      right.replaceChildren(await photoImg(num(b), `Photo ${num(b)}`));
+    };
+    a.addEventListener("change", show); b.addEventListener("change", show); void show();
+    return [h("h2", null, "Compare photos"), h("div", { class: "row" }, h("div", { class: "grow" }, a), h("div", { class: "grow" }, b)),
+      h("div", { class: "row pad" }, left, right), h("button", { class: "text block", onClick: close }, "Close")];
+  });
+}
+
+// ---------- Adaptive estimate ----------
+
+/** Suggests a correction from real intake and weight change. Nothing changes without approval. */
+function estimateCard() {
+  const card = h("div", { class: "card" }, h("h2", null, "Adaptive calorie estimate"));
+  const note = (t: string, cls = "muted small") => card.append(h("p", { class: cls }, t));
+  const t = today();
+  const settings = store.settingsFor(t);
+  const body = settings.body ? { ...settings.body, weightKg: settings.weightKg ?? settings.body.weightKg } : null;
+  if (!body) { note("Take the quiz to use this."); return card; }
+  if (allowedAim(body, "LOSE") !== "LOSE") { note("Not offered under 18 or with a BMI under 18.5. Ask a doctor or dietitian about your calories."); return card; }
+
+  const first = addDays(t, -ESTIMATE_DAYS);
+  const complete = Array.from({ length: ESTIMATE_DAYS }, (_, i) => addDays(first, i))
+    .map(d => [d, total(store.entries(d)).kcal] as [string, number]).filter(x => x[1] >= COMPLETE_DAY_KCAL);
+  const weighIns = store.weights().filter(w => w[0] >= first && w[0] < t);
+  const est = estimateMaintenance(complete.map(c => c[1]), weighIns);
+  if (!est) {
+    note(`Uses the last ${ESTIMATE_DAYS} full days. It needs ${MIN_FOOD_DAYS} days with at least ${COMPLETE_DAY_KCAL} kcal logged (you have ${complete.length}) and ${MIN_WEIGH_INS} weigh-ins spread over ${MIN_WEIGH_SPAN} days (you have ${weighIns.length}).`);
+    return card;
+  }
+  const bmrNow = 10 * body.weightKg + 6.25 * body.heightCm - 5 * body.age + (body.sex === "MALE" ? 5 : -161);
+  if (!plausible(est.maintenance, bmrNow)) { note("The food and weight data do not fit together, so no estimate is shown. Check for missing food or wrong weigh-ins."); return card; }
+  card.append(h("div", { class: "row between pad" }, h("span", null, "Estimated maintenance"), h("span", { class: "muted" }, `${Math.floor(est.maintenance / 10) * 10} kcal`)),
+    h("div", { class: "row between pad" }, h("span", null, "Weight trend per week"), h("span", { class: "muted" }, `${est.kgPerWeek > 0 ? "+" : ""}${est.kgPerWeek.toFixed(2)} kg`)));
+  note("This is rough. Unlogged food, water weight and changes in activity all affect it.");
+  const tooFast = losingTooFast(est.kgPerWeek, body.weightKg);
+  if (tooFast) note("You are losing more than 1 % of your weight a week. Consider eating more. If this continues or you feel unwell, talk to a doctor.", "warn small");
+  if (!usesBurn(settings)) { note("Your target is fixed, so this is for information only. To let it adjust your target, retake the quiz and choose weight loss."); return card; }
+
+  // Compare with what the app counted as burned on the same days. If steps exist, only days with steps are fair.
+  const withSteps = complete.filter(c => store.steps(c[0]) > 0);
+  const compared = withSteps.length ? withSteps : complete;
+  if (compared.length < MIN_WEIGH_SPAN) { note(`No adjustment yet: steps are recorded on only ${withSteps.length} of the logged days. At least ${MIN_WEIGH_SPAN} are needed.`); return card; }
+  const counted = compared.map(([d]) => {
+    const past = store.settingsFor(d); const b = past.body ? { ...past.body, weightKg: past.weightKg ?? past.body.weightKg } : body;
+    const bm = 10 * b.weightKg + 6.25 * b.heightCm - 5 * b.age + (b.sex === "MALE" ? 5 : -161);
+    return bm + (settings.countTef ? tef(total(store.entries(d))) : 0) + store.exercises(d).reduce((s, x) => s + x.kcal, 0) + store.stepCalories(d);
+  }).reduce((a, b) => a + b, 0) / compared.length;
+  const current = settings.correction;
+  const next = nextCorrection(current, est.maintenance - counted);
+  const sgn = (v: number) => `${v > 0 ? "+" : ""}${Math.round(v)}`;
+  if (current !== 0) {
+    card.append(h("div", { class: "row between pad" }, h("span", null, "Current adjustment"), h("span", { class: "muted" }, `${sgn(current)} kcal`)),
+      h("button", { class: "text", onClick: () => { store.setCorrection(0); afterChange(); } }, "Remove adjustment"));
+  }
+  const allowedFrom = store.correctionDate ? addDays(store.correctionDate, CORRECTION_WAIT_DAYS) : null;
+  if (Math.abs(next - current) < CORRECTION_MINIMUM) note("No change suggested. Your current calculation is close.");
+  else if (tooFast && next < current) note("No lower target is suggested while you are losing this quickly.");
+  else if (allowedFrom && t < allowedFrom) note(`The next change is possible from ${allowedFrom}.`);
+  else card.append(h("button", { class: "primary block pad", onClick: () => sheet(close => [h("h2", null, "Apply suggested change?"),
+    h("p", null, `Change the calories counted as burned by ${sgn(next - current)} a day (adjustment ${sgn(next)} kcal)? This affects your target from today, within the usual limits. If you often forget to log food, this estimate is too low: do not apply a decrease then.`),
+    h("div", { class: "row pad" }, h("span", { class: "grow" }), h("button", { onClick: close }, "Cancel"),
+      h("button", { class: "primary", onClick: () => { store.setCorrection(next); close(); afterChange(); } }, "Apply"))]) }, "Review suggested change"));
+  return card;
+}
+
+// ---------- Workouts and measurements ----------
+
+function workoutsCard() {
+  const all = store.workouts().sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : b.id - a.id));
+  const card = h("div", { class: "card" }, h("h2", null, "Workouts"),
+    h("div", { class: "row" }, h("button", { class: "primary grow", onClick: () => workoutSheet(null) }, "Log workout"),
+      h("button", { class: "grow", onClick: () => recordsSheet() }, "Records")));
+  for (const w of all.slice(0, 5)) {
+    card.append(h("button", { class: "item", onClick: () => workoutSheet(w) },
+      h("span", { class: "grow" }, w.name, h("div", { class: "muted small" }, `${dateLabel(w.date)} · ${setCount(w)} sets`)),
+      h("span", { class: "muted" }, `${fmt(workoutVolume(w))} kg`)));
+  }
+  if (!all.length) card.append(h("p", { class: "muted small" }, "Log sets, reps and weight. Workouts add no calories."));
+  return card;
+}
+
+function workoutSheet(existing: Workout | null) {
+  sheet(close => {
+    const others = store.workouts();
+    const w: Workout = existing ? JSON.parse(JSON.stringify(existing)) : { id: newId(), date: ui.date, name: "", lifts: [] };
+    const name = inputEl({ inputmode: "text", placeholder: "Workout name, e.g. Push", value: w.name });
+    const date = h("input", { type: "date", value: w.date, max: today() });
+    const body = h("div");
+    const names = [...new Set([...liftNames(others), ...COMMON_LIFTS])];
+    const draw = () => {
+      body.replaceChildren(...w.lifts.map((lift, li) => {
+        const last = lastTime(others.filter(o => o.id !== w.id), lift.name, { id: w.id, date: (date as HTMLInputElement).value || w.date });
+        return h("div", { class: "card" }, h("div", { class: "row between" }, h("h2", null, lift.name),
+          h("button", { class: "danger icon", "aria-label": `Remove ${lift.name}`, onClick: () => { w.lifts.splice(li, 1); draw(); } }, "✕")),
+          last && h("p", { class: "muted small" }, `Last time (${dateLabel(last.date)}): ${last.sets.map(s => `${s.kg}×${s.reps}`).join(", ")}`),
+          ...lift.sets.map((s, si) => h("div", { class: "row pad" },
+            h("div", { class: "grow" }, inputEl({ value: s.kg ? String(s.kg) : "", placeholder: "kg", "aria-label": "Weight in kg",
+              onInput: (e: Event) => { s.kg = parseAmount((e.target as HTMLInputElement).value) ?? 0; } })),
+            h("div", { class: "grow" }, inputEl({ inputmode: "numeric", value: s.reps ? String(s.reps) : "", placeholder: "reps", "aria-label": "Reps",
+              onInput: (e: Event) => { s.reps = Math.round(parseAmount((e.target as HTMLInputElement).value) ?? 0); } })),
+            h("button", { class: "danger icon", "aria-label": "Remove set", onClick: () => { lift.sets.splice(si, 1); draw(); } }, "✕"))),
+          h("button", { class: "text", onClick: () => { const p = lift.sets[lift.sets.length - 1]; lift.sets.push(p ? { ...p } : (last?.sets[0] ? { ...last.sets[0] } : { kg: 0, reps: 0 })); draw(); } }, "+ Set"));
+      }));
+    };
+    draw();
+    const addSel = selectEl([["", "Add exercise…"], ...names.map(n => [n, n] as [string, string])], "");
+    addSel.addEventListener("change", () => {
+      const n = num(addSel);
+      if (n) { w.lifts.push({ name: n, sets: [] }); draw(); }
+      (addSel as HTMLSelectElement).value = "";
+    });
+    const custom = inputEl({ inputmode: "text", placeholder: "Or type an exercise name" });
+    const addCustom = h("button", { onClick: () => {
+      const n = num(custom).trim();
+      if (n) { w.lifts.push({ name: n, sets: [] }); (custom as HTMLInputElement).value = ""; draw(); }
+    } }, "Add");
+    return [h("h2", null, existing ? "Edit workout" : "Log workout"), ...field("Name", name), ...field("Date", date), body, ...field("Exercise", addSel), h("div", { class: "row pad" }, h("div", { class: "grow" }, custom), addCustom),
+      h("div", { class: "row pad" },
+        existing && h("button", { class: "danger", onClick: () => { store.deleteWorkout(w.id); close(); toast("Workout deleted", { label: "Undo", run: () => { store.saveWorkout(existing); render(); } }); render(); } }, "Delete"),
+        h("span", { class: "grow" }), h("button", { onClick: close }, "Cancel"),
+        h("button", { class: "primary", onClick: () => {
+          const lifts: Lift[] = w.lifts.map(l => ({ name: l.name, sets: l.sets.filter(s => s.reps > 0) })).filter(l => l.sets.length);
+          const bad = lifts.some(l => l.sets.some(s => s.kg < 0 || s.kg > MAX_SET_KG || s.reps > MAX_SET_REPS));
+          const d = (date as HTMLInputElement).value;
+          if (!lifts.length) return err("Add at least one set with reps.");
+          if (bad) return err(`Weight is 0 to ${MAX_SET_KG} kg and reps 1 to ${MAX_SET_REPS}.`);
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || d > today()) return err("Pick a date that is not in the future.");
+          store.saveWorkout({ id: w.id, date: d, name: (num(name).trim() || "Workout"), lifts });
+          close(); toast("Workout saved"); render();
+        } }, "Save"))];
+  });
+}
+
+function recordsSheet() {
+  sheet(close => {
+    const all = store.workouts();
+    const names = liftNames(all);
+    const body = h("div");
+    const show = (lift: string) => {
+      const r = records(all, lift)!;
+      const pts = liftProgress(all, lift, false);
+      body.replaceChildren(...[h("button", { class: "text", onClick: () => list() }, "‹ All exercises"), h("h2", null, lift),
+        h("div", { class: "row between pad" }, h("span", null, "Heaviest set"), h("span", { class: "muted" }, `${r.heaviest.kg} kg × ${r.heaviest.reps}`)),
+        r.bestOneRepMax != null ? h("div", { class: "row between pad" }, h("span", null, "Best estimated 1-rep max"), h("span", { class: "muted" }, `${fmt1(r.bestOneRepMax)} kg`)) : null,
+        h("div", { class: "row between pad" }, h("span", null, "Most reps in a set"), h("span", { class: "muted" }, String(r.mostReps))),
+        h("div", { class: "row between pad" }, h("span", null, "Best volume in a workout"), h("span", { class: "muted" }, `${fmt(r.bestVolume)} kg`)),
+        h("div", { class: "row between pad" }, h("span", null, "Times done"), h("span", { class: "muted" }, String(r.times))),
+        pts.length >= 2 ? chart(pts) : null, h("p", { class: "muted small" }, "One-rep max is estimated (Epley) from sets of 1 to 12 reps.")].filter((x): x is HTMLElement | SVGElement => x != null));
+    };
+    const list = () => body.replaceChildren(...[h("h2", null, "Records"), names.length ? null : h("p", { class: "muted" }, "Log a workout to see records."),
+      ...names.map(n => h("button", { class: "item", onClick: () => show(n) }, h("span", { class: "grow" }, n), h("span", { class: "muted" }, "›")))].filter((x): x is HTMLElement => x != null));
+    list();
+    return [body, h("button", { class: "text block", onClick: close }, "Close")];
+  });
+}
+
+function measurementsCard() {
+  const days = store.measurements();
+  const card = h("div", { class: "card" }, h("h2", null, "Body measurements"));
+  let any = false;
+  for (const [key, label] of MEASURES) {
+    const m = measureSummary(days, key); if (!m) continue; any = true;
+    card.append(h("div", { class: "row between pad" }, h("span", null, label),
+      h("span", { class: "muted" }, `${fmt1(m[1])} cm${m[2] !== 0 ? ` (${m[2] > 0 ? "+" : ""}${fmt1(m[2])})` : ""}`)));
+  }
+  if (!any) card.append(h("p", { class: "muted small" }, "Chest, waist, hips, arm and thigh in centimetres."));
+  card.append(h("button", { class: "block", onClick: () => measureSheet(today()) }, "Log measurements"));
+  return card;
+}
+
+function measureSheet(date: string) {
+  sheet(close => {
+    const day = store.measurements()[date] ?? {};
+    const dateIn = h("input", { type: "date", value: date, max: today() });
+    const inputs = MEASURES.map(([k]) => inputEl({ value: day[k] != null ? fmt1(day[k]) : "" }));
+    return [h("h2", null, "Log measurements"), ...field("Date", dateIn), ...MEASURES.flatMap(([, l], i) => field(`${l} (cm)`, inputs[i])),
+      h("div", { class: "row pad" }, h("span", { class: "grow" }), h("button", { onClick: close }, "Cancel"),
+        h("button", { class: "primary", onClick: () => {
+          const values: Record<string, number> = {};
+          for (let i = 0; i < MEASURES.length; i++) {
+            const t = num(inputs[i]).trim(); if (!t) continue;
+            const v = parseAmount(t);
+            if (v == null || v < MEASURE_CM.start || v > MEASURE_CM.end) return err(`${MEASURES[i][1]}: ${MEASURE_CM.start} to ${MEASURE_CM.end} cm.`);
+            values[MEASURES[i][0]] = v;
+          }
+          const d = num(dateIn);
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || d > today()) return err("Pick a date that is not in the future.");
+          store.setMeasurements(d, values); close(); toast("Saved"); render();
+        } }, "Save"))];
+  });
 }
 
 // ---------- More ----------
@@ -764,9 +1034,14 @@ function moreView() {
     h("p", { class: "muted small" }, "Add it to the Home Screen before entering data. Safari and the Home Screen app may keep separate data."),
     h("p", { class: "muted small" }, persisted == null ? "" : persisted ? "Storage is marked persistent." : "The browser has not promised to keep this data. Make backups.")));
 
+  out.push(h("div", { class: "card" }, h("h2", null, "Legal and privacy"),
+    h("p", { class: "muted small" }, "Your data stays on this phone. LeanLedger gives estimates, not medical advice. For people aged 14 and over."),
+    ...([["Privacy policy", privacyMd], ["Terms and health disclaimer", termsMd], ["Credits and licences", thirdPartyMd], ["Security", securityMd]] as [string, string][])
+      .map(([title, md]) => h("button", { class: "item", onClick: () => legalSheet(title, md) }, h("span", { class: "grow" }, title), h("span", { class: "muted" }, "›")))));
+
   out.push(h("div", { class: "card" }, h("h2", null, "About"),
     h("p", { class: "muted small" }, "LeanLedger estimates calories and macros. Estimates are not medical advice. Under-18s and people with a BMI under 18.5 never get a calorie deficit."),
-    h("p", { class: "muted small" }, "Food data comes from Open Food Facts (openfoodfacts.org) under the Open Database License. Nothing you log leaves this phone except the search words you type.")));
+    h("p", { class: "muted small" }, "Food data comes from Open Food Facts (openfoodfacts.org) under the Open Database License. Nothing you log leaves this phone except the search words and barcodes you look up. Not affiliated with MyFitnessPal, Open Food Facts, Apple or Google.")));
   return out;
 }
 
@@ -787,9 +1062,14 @@ async function saveFile(name: string, data: BlobPart, type: string): Promise<boo
   }
 }
 
+function legalSheet(title: string, md: string) {
+  sheet(close => [h("h2", null, title), h("div", { class: "legal" }, ...renderMarkdown(md)),
+    h("button", { class: "text block", onClick: close }, "Close")]);
+}
+
 async function exportBackup() {
   try {
-    const bytes = writeBackup(store.snapshot());
+    const bytes = writeBackup(store.snapshot(), await store.allPhotos());
     await readBackup(bytes); // read back to check it
     if (!(await saveFile(`leanledger-${today()}.zip`, bytes as BlobPart, "application/zip"))) return;
     store.lastBackup = today(); toast("Backup saved. Keep the file somewhere outside this phone."); render();
@@ -802,13 +1082,13 @@ function restorePick() {
   const pick = h("input", { type: "file", accept: ".zip,application/zip", onChange: async (e: Event) => {
     const f = (e.target as HTMLInputElement).files?.[0]; if (!f) return;
     try {
-      const data = await readBackup(new Uint8Array(await f.arrayBuffer()));
+      const backup = await readBackup(new Uint8Array(await f.arrayBuffer()));
       sheet(close => [h("h2", null, "Replace all data?"),
         h("p", null, "This replaces everything in the app with the backup. A safety copy of your current data is kept so you can undo."),
         h("div", { class: "row pad" }, h("span", { class: "grow" }), h("button", { onClick: close }, "Cancel"),
           h("button", { class: "primary", onClick: async () => {
             try {
-              store.saveSafetyCopy(); await store.replaceAll(data); close(); toast("Backup restored"); afterChange();
+              await store.saveSafetyCopy(); await store.replaceAll(backup.data, backup.photos); close(); toast("Backup restored"); afterChange();
             } catch { err("Restore failed. Your data was not changed."); }
           } }, "Replace"))]);
     } catch (x) { err(x instanceof Error ? x.message : "This backup cannot be read."); }

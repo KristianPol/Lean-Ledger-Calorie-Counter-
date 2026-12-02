@@ -5,7 +5,7 @@ import android.widget.LinearLayout
 import java.io.File
 import java.time.LocalDate
 
-fun MainActivity.backupCard(box: LinearLayout, export: () -> Unit, import: () -> Unit) {
+fun MainActivity.backupCard(box: LinearLayout, export: () -> Unit, import: () -> Unit, csv: () -> Unit) {
     box.addView(heading("Backup and restore"))
     box.addView(muted(
         "Saves your diary, settings and progress photos in one file. The file is not encrypted, so keep it private. " +
@@ -15,6 +15,7 @@ fun MainActivity.backupCard(box: LinearLayout, export: () -> Unit, import: () ->
         spaced(top = R.dimen.space_s))
     box.addView(button("Export backup", onClick = export), spaced(top = R.dimen.space_s))
     box.addView(outlined("Restore from backup", import), spaced(top = R.dimen.space_s))
+    box.addView(outlined("Export diary as CSV", csv), spaced(top = R.dimen.space_s))
     if (store.safetyCopy.exists()) box.addView(link("Undo last restore") {
         confirm("Go back to the data you had just before the last restore? Changes made since then are lost.", "Undo") {
             restore { store.safetyCopy.inputStream() }
@@ -72,5 +73,12 @@ private fun MainActivity.restore(open: () -> java.io.InputStream) {
                 recreate()
             } else toast("Restore failed. Your data was not changed.")
         }.onFailure { toast("Could not restore: ${it.message ?: "the file cannot be read."} Nothing was changed.") }
+    }
+}
+
+fun MainActivity.exportCsv(uri: Uri) {
+    val text = diaryCsv(store.allEntries())
+    background({ contentResolver.openOutputStream(uri, "wt")!!.use { it.write(text.toByteArray()) } }) { result ->
+        result.onSuccess { toast("Diary saved as CSV.") }.onFailure { toast("Could not save the file.") }
     }
 }

@@ -54,6 +54,7 @@ class MainActivity : AppCompatActivity() {
     private val saveBackup = registerForActivityResult(CreateDocument("application/zip")) { uri ->
         uri?.let(::exportBackup)
     }
+    private val saveCsv = registerForActivityResult(CreateDocument("text/csv")) { uri -> uri?.let(::exportCsv) }
     private val pickBackup = registerForActivityResult(OpenDocument()) { uri -> uri?.let(::confirmRestore) }
 
     private fun connectSteps() {
@@ -362,6 +363,7 @@ class MainActivity : AppCompatActivity() {
 
         card(page) { waterCard(it, date.toString()) }
         card(page) { diaryWorkoutCard(it, date.toString()) }
+        card(page) { noteCard(it, date.toString()) }
 
         card(page) { box ->
             box.addView(hrow(
@@ -653,9 +655,11 @@ class MainActivity : AppCompatActivity() {
                 export = { saveBackup.launch("leanledger-backup-${LocalDate.now()}.zip") },
                 // Some file apps label ZIP files differently, so any file can be picked. It is checked before use.
                 import = { pickBackup.launch(arrayOf("*/*")) },
+                csv = { saveCsv.launch("leanledger-diary-${LocalDate.now()}.csv") },
             )
         }
         card(page) { box -> updateCard(box) }
+        card(page) { box -> legalCard(box) }
         card(page) { box ->
             box.addView(heading("About your data"))
             box.addView(muted(

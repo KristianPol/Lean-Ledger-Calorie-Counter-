@@ -43,6 +43,16 @@ class Store(context: Context) {
         writeList("entries", entries.map { it.toJson() })
     }
 
+    // ---- Diary notes ----
+
+    fun note(date: String): String = readObject("notes").optString(date)
+
+    fun setNote(date: String, text: String) {
+        val o = readObject("notes")
+        if (text.isBlank()) o.remove(date) else o.put(date, text.trim())
+        writeObject("notes", o)
+    }
+
     // ---- Exercise ----
 
     private val exercises = readList("exercises", Exercise::fromJson)

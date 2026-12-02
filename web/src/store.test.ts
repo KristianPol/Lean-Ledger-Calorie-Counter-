@@ -33,7 +33,7 @@ describe("store", () => {
     s.goal = goal; s.body = body; s.save(entry(1, today())); s.setWeight(today(), 80); s.startFast(1700000000000, 16);
     s.addToFoodCache([{ food: { name: "X", per100: goal, servingGrams: null, extra: {} }, barcode: null }]);
     const bytes = writeBackup(s.snapshot());
-    const data = await readBackup(bytes);
+    const { data } = await readBackup(bytes);
     expect(data).toEqual(s.snapshot());
     expect("_foodCache" in data).toBe(false);
     const other = new Store(new MemoryBackend(), data);
@@ -75,7 +75,7 @@ describe("my foods, meals, favourites, weekday goals", () => {
     expect(s.favourites()[0].date).toBe("");
     s.toggleFavourite(entry(7, today()));
     expect(s.favourites()).toEqual([]);
-    const data = await readBackup(writeBackup(s.snapshot()));
+    const { data } = await readBackup(writeBackup(s.snapshot()));
     expect(new Store(new MemoryBackend(), data).savedMeals().length).toBe(2);
     s.deleteMeal(2); s.deleteCustomFood(1);
     expect(s.savedMeals().length).toBe(1);
@@ -90,4 +90,64 @@ describe("my foods, meals, favourites, weekday goals", () => {
     s.setWeekdayGoal(wd, null);
     expect(s.targetFor(today())!.goal.kcal).toBe(2000);
   });
+});
+
+describe("photos, workouts, measurements", () => {
+  test("photos travel through a backup and replace the old ones", async () => {
+    const b = new MemoryBackend();
+    const s = await Store.open(b);
+    await s.setPhoto("2026-12-01", new Uint8Array([1, 2, 3]));
+    await s.setPhoto("2026-12-02", new Uint8Array([4]));
+    const got = await readBackup(writeBackup(s.snapshot(), await s.allPhotos()));
+    expect(Object.keys(got.photos).sort()).toEqual(["2026-12-01", "2026-12-02"]);
+    expect([...got.photos["2026-12-01"]]).toEqual([1, 2, 3]);
+    const other = await Store.open(new MemoryBackend());
+    await other.setPhoto("2020-01-01", new Uint8Array([9]));
+    await other.replaceAll(got.data, got.photos);
+    expect(other.photoDates()).toEqual(["2026-12-01", "2026-12-02"]);
+    expect(await other.photo("2020-01-01")).toBeNull();
+  });
+  test("undo restores the data and photos from before", async () => {
+    const s = await Store.open(new MemoryBackend());
+    s.goal = goal; await s.setPhoto("2026-12-01", new Uint8Array([7]));
+    await s.saveSafetyCopy();
+    await s.replaceAll({}, {});
+    expect(s.goal).toBeNull(); expect(s.photoDates()).toEqual([]);
+    await s.restoreSafetyCopy();
+    expect(s.goal).toEqual(goal); expect(s.photoDates()).toEqual(["2026-12-01"]);
+  });
+  test("a photo missing from the file is reported", async () => {
+    const enc = (o: unknown) => writeZip([{ name: "data.json", data: new TextEncoder().encode(JSON.stringify(o)) }]);
+    await expect(readBackup(enc({ app: "local.caloriecounter", format: 1, photos: ["2026-01-01.img"], data: {} }))).rejects.toThrow(/incomplete/);
+  });
+  test("deleting a weight removes its photo", async () => {
+    const s = await Store.open(new MemoryBackend());
+    s.setWeight("2026-12-01", 80);
+    await s.setPhoto("2026-12-01", new Uint8Array([1]));
+    s.setWeight("2026-12-01", null);
+    await new Promise(r => setTimeout(r, 0));
+    expect(s.hasPhoto("2026-12-01")).toBe(false);
+  });
+  test("workouts and measurements survive a backup", async () => {
+    const s = await Store.open(new MemoryBackend());
+    s.saveWorkout({ id: 1, date: "2026-12-01", name: "Push", lifts: [{ name: "Bench press", sets: [{ kg: 80, reps: 8 }] }] });
+    s.setMeasurements("2026-12-01", { waist: 80 });
+    const { data } = await readBackup(writeBackup(s.snapshot()));
+    const t = new Store(new MemoryBackend(), data);
+    expect(t.workouts()[0].lifts[0].sets[0]).toEqual({ kg: 80, reps: 8 });
+    expect(t.measurements()["2026-12-01"].waist).toBe(80);
+    s.setMeasurements("2026-12-01", {}); s.deleteWorkout(1);
+    expect(s.workouts()).toEqual([]);
+    expect(s.measurements()).toEqual({});
+  });
+});
+
+test("diary notes are saved, trimmed, removed when empty, and backed up", async () => {
+  const s = await Store.open(new MemoryBackend());
+  s.setNote("2026-12-01", "  felt great  ");
+  expect(s.note("2026-12-01")).toBe("felt great");
+  const { data } = await readBackup(writeBackup(s.snapshot()));
+  expect(new Store(new MemoryBackend(), data).note("2026-12-01")).toBe("felt great");
+  s.setNote("2026-12-01", "   ");
+  expect(s.note("2026-12-01")).toBe("");
 });

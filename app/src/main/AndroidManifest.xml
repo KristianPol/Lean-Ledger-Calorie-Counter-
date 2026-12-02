@@ -37,6 +37,7 @@
             android:exported="false"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden" />
         <activity android:name=".PrivacyActivity" android:exported="false" />
+        <activity android:name=".LegalActivity" android:exported="false" />
         <!-- Required by Health Connect, otherwise the permission prompt is refused. -->
         <activity-alias
             android:name=".ViewPermissionUsageActivity"

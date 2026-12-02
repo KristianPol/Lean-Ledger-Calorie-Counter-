@@ -11,6 +11,8 @@
     <dimen name="ring">200dp</dimen>
     <dimen name="ring_width">14dp</dimen>
     <dimen name="ring_wave">3dp</dimen>
+    <dimen name="bar_wave">2dp</dimen>
+    <dimen name="bar_wavelength">20dp</dimen>
     <dimen name="ring_wavelength">28dp</dimen>
     <dimen name="bar">8dp</dimen>
     <dimen name="donut">112dp</dimen>

@@ -130,6 +130,7 @@ private fun checkData(data: Map<String, Any>) {
     map("daySettings") { o, k -> DaySettings.fromJson(o.getJSONObject(k)) }
     map("weights") { o, k -> java.time.LocalDate.parse(k); o.getDouble(k) }
     map("water") { o, k -> o.getInt(k) }
+    map("notes") { o, k -> o.getString(k) }
     map("steps") { o, k -> o.getLong(k) }
     text("body")?.let { if (JSONObject(it).has("age")) Body.fromJson(JSONObject(it)) }
     for (key in listOf("deficit", "correction")) text(key)?.toDouble()

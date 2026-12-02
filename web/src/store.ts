@@ -7,20 +7,37 @@ import { DaySettings, dayTarget, daySettingsFromJson, daySettingsToJson, dayStep
 import { DayTarget } from "./nutrition";
 import { DayLog } from "./model";
 import { SavedFood, remember } from "./search";
+import { Workout } from "./training";
 
 export type Value = string | number;
 /** Where saved values live. Reads are synchronous from memory; writes go through to the backend. */
 export interface Backend {
   load(): Promise<Record<string, Value>>;
   put(key: string, value: Value | undefined): void;
-  replaceAll(all: Record<string, Value>): Promise<void>;
+  replaceAll(all: Record<string, Value>, photos: Record<string, Uint8Array>): Promise<void>;
+  /** Progress photos, by day. They are large, so they are read one at a time. */
+  photoDates(): Promise<string[]>;
+  getPhoto(date: string): Promise<Uint8Array | null>;
+  putPhoto(date: string, bytes: Uint8Array): Promise<void>;
+  deletePhoto(date: string): Promise<void>;
+  /** Copies the current photos aside before a restore, so the restore can be undone. */
+  stashPhotos(): Promise<void>;
+  stashedPhotos(): Promise<Record<string, Uint8Array>>;
 }
 
 export class MemoryBackend implements Backend {
   data: Record<string, Value> = {};
+  photos: Record<string, Uint8Array> = {};
   async load() { return { ...this.data }; }
   put(k: string, v: Value | undefined) { if (v === undefined) delete this.data[k]; else this.data[k] = v; }
-  async replaceAll(all: Record<string, Value>) { this.data = { ...all }; }
+  async replaceAll(all: Record<string, Value>, photos: Record<string, Uint8Array>) { this.data = { ...all }; this.photos = { ...photos }; }
+  async photoDates() { return Object.keys(this.photos); }
+  async getPhoto(d: string) { return this.photos[d] ?? null; }
+  async putPhoto(d: string, b: Uint8Array) { this.photos[d] = b; }
+  async deletePhoto(d: string) { delete this.photos[d]; }
+  stash: Record<string, Uint8Array> = {};
+  async stashPhotos() { this.stash = { ...this.photos }; }
+  async stashedPhotos() { return { ...this.stash }; }
 }
 
 /** Keys starting with "_" stay on the device and are not backed up. */
@@ -31,11 +48,13 @@ const FOOD_CACHE_LIMIT = 800;
 
 export class Store {
   private data = new Map<string, Value>();
-  constructor(private backend: Backend, initial: Record<string, Value> = {}) {
+  private photoSet = new Set<string>();
+  constructor(private backend: Backend, initial: Record<string, Value> = {}, photoDates: string[] = []) {
     for (const [k, v] of Object.entries(initial)) this.data.set(k, v);
+    photoDates.forEach(d => this.photoSet.add(d));
   }
 
-  static async open(backend: Backend) { return new Store(backend, await backend.load()); }
+  static async open(backend: Backend) { return new Store(backend, await backend.load(), await backend.photoDates()); }
 
   private str(k: string) { const v = this.data.get(k); return typeof v === "string" ? v : null; }
   private num(k: string) { const v = this.data.get(k); return typeof v === "number" ? v : null; }
@@ -59,11 +78,24 @@ export class Store {
     return Object.fromEntries([...this.data].filter(([k]) => !isLocalKey(k)));
   }
   /** Replaces all backed-up data. Device-only values are kept. */
-  async replaceAll(all: Record<string, Value>) {
+  async replaceAll(all: Record<string, Value>, photos: Record<string, Uint8Array> = {}) {
     const local = Object.fromEntries([...this.data].filter(([k]) => isLocalKey(k)));
     const next = { ...all, ...local };
-    await this.backend.replaceAll(next);
+    await this.backend.replaceAll(next, photos);
     this.data = new Map(Object.entries(next));
+    this.photoSet = new Set(Object.keys(photos));
+  }
+
+  // ---- Progress photos ----
+  photoDates(): string[] { return [...this.photoSet].sort(); }
+  hasPhoto(date: string) { return this.photoSet.has(date); }
+  photo(date: string) { return this.backend.getPhoto(date); }
+  async setPhoto(date: string, bytes: Uint8Array) { await this.backend.putPhoto(date, bytes); this.photoSet.add(date); }
+  async removePhoto(date: string) { await this.backend.deletePhoto(date); this.photoSet.delete(date); }
+  async allPhotos(): Promise<Record<string, Uint8Array>> {
+    const out: Record<string, Uint8Array> = {};
+    for (const d of this.photoSet) { const b = await this.backend.getPhoto(d); if (b) out[d] = b; }
+    return out;
   }
 
   // ---- Diary ----
@@ -76,6 +108,13 @@ export class Store {
   }
   delete(id: number) { this.writeList("entries", this.allEntries().filter(e => e.id !== id).map(entryToJson)); }
   loggedDates() { return new Set(this.allEntries().map(e => e.date)); }
+
+  // ---- Diary notes ----
+  note(date: string): string { return this.obj("notes")[date] ?? ""; }
+  setNote(date: string, text: string) {
+    const o = this.obj("notes"); if (!text.trim()) delete o[date]; else o[date] = text.trim();
+    this.writeObj("notes", o);
+  }
 
   // ---- Exercise ----
   allExercises(): Exercise[] { return this.list("exercises", (o): Exercise => o); }
@@ -118,6 +157,7 @@ export class Store {
   setCorrection(kcal: number) {
     this.freezePast(); this.set("correction", String(kcal)); this.set("correctionDate", today());
   }
+  get correctionDate(): string | null { return this.str("correctionDate"); }
   get countTef() { return (this.str("countTef") ?? "true") === "true"; }
   set countTef(on: boolean) { this.freezePast(); this.set("countTef", String(on)); }
 
@@ -130,6 +170,7 @@ export class Store {
     this.freezePast();
     const o = this.obj("weights"); if (kg == null) delete o[date]; else o[date] = kg;
     this.writeObj("weights", o);
+    if (kg == null && this.photoSet.has(date)) void this.removePhoto(date);
   }
 
   // ---- Settings by day ----
@@ -199,6 +240,18 @@ export class Store {
     };
   }
 
+  // ---- Strength training and body measurements ----
+  workouts(): Workout[] { return this.list("workouts", (o): Workout => o); }
+  saveWorkout(w: Workout) { this.writeList("workouts", [...this.workouts().filter(x => x.id !== w.id), w]); }
+  deleteWorkout(id: number) { this.writeList("workouts", this.workouts().filter(x => x.id !== id)); }
+  /** date to measurement name to centimetres. */
+  measurements(): Record<string, Record<string, number>> { return this.obj("measurements"); }
+  setMeasurements(date: string, values: Record<string, number>) {
+    const o = this.obj("measurements");
+    if (!Object.keys(values).length) delete o[date]; else o[date] = values;
+    this.writeObj("measurements", o);
+  }
+
   // ---- My foods, saved meals and recipes, favourites ----
   customFoods(): CustomFood[] {
     return this.list("foods", customFoodFromJson).sort((a, b) => a.food.name.toLowerCase().localeCompare(b.food.name.toLowerCase()));
@@ -228,14 +281,14 @@ export class Store {
   }
 
   /** The data as it was just before the last restore. Device-only, so it is not in backups. */
-  saveSafetyCopy() { this.set("_safetyCopy", JSON.stringify(this.snapshot())); }
+  async saveSafetyCopy() { await this.backend.stashPhotos(); this.set("_safetyCopy", JSON.stringify(this.snapshot())); }
   safetyCopy(): Record<string, Value> | null {
     const s = this.str("_safetyCopy");
     try { return s ? JSON.parse(s) : null; } catch { return null; }
   }
   async restoreSafetyCopy() {
     const c = this.safetyCopy(); if (!c) throw new Error("No safety copy.");
-    await this.replaceAll(c);
+    await this.replaceAll(c, await this.backend.stashedPhotos());
   }
   get lastBackup() { return this.str("lastBackup"); }
   set lastBackup(d: string | null) { this.set("lastBackup", d); }

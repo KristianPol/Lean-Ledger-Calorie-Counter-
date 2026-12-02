@@ -26,6 +26,10 @@ fun MainActivity.waterCard(box: LinearLayout, day: String) {
         max = goal
         progress = drunk.coerceAtMost(goal)
         trackColor = getColor(R.color.track)
+        // Material 3 Expressive wavy progress.
+        waveAmplitude = px(R.dimen.bar_wave)
+        setWavelength(px(R.dimen.bar_wavelength))
+        trackThickness = px(R.dimen.bar)
     }, spaced(top = R.dimen.space_s))
     fun add(ml: Int) = outlined("+$ml ml") {
         store.setWater(day, (store.water(day) + ml).coerceAtMost(MAX_WATER_ML))

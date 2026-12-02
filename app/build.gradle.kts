@@ -7,8 +7,8 @@ android {
         applicationId = "local.caloriecounter"
         minSdk = 29
         targetSdk = 36
-        versionCode = 18
-        versionName = "0.18"
+        versionCode = 19
+        versionName = "0.19"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -22,3 +22,9 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }
+
+val copyLegal = tasks.register<Copy>("copyLegal") {
+    from(rootProject.layout.projectDirectory) { include("PRIVACY.md", "TERMS.md", "THIRD_PARTY.md", "SECURITY.md") }
+    into("src/main/assets") // generated, not committed
+}
+tasks.named("preBuild") { dependsOn(copyLegal) }

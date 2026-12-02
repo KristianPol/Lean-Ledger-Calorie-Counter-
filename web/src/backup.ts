@@ -9,20 +9,24 @@ const APP = "local.caloriecounter";
 const MAX_DATA = 30 * 1024 * 1024;
 const PHOTO = /^\d{4}-\d{2}-\d{2}\.img$/;
 
-export function writeBackup(data: Record<string, Value>): Uint8Array {
+export function writeBackup(data: Record<string, Value>, photos: Record<string, Uint8Array> = {}): Uint8Array {
   const values: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(data)) {
     if (isLocalKey(k)) continue;
     const type = typeof v === "string" ? "string" : LONG_KEYS.includes(k) ? "long" : "int";
     values[k] = { type, value: v };
   }
-  // Photos arrive in a later stage, so the list is empty.
-  const root = { app: APP, format: 1, photos: [], data: values };
-  return writeZip([{ name: "data.json", data: new TextEncoder().encode(JSON.stringify(root)) }]);
+  const names = Object.keys(photos).filter(d => PHOTO.test(`${d}.img`)).sort();
+  // The photo list lets a restore notice a file that was cut short.
+  const root = { app: APP, format: 1, photos: names.map(d => `${d}.img`), data: values };
+  return writeZip([{ name: "data.json", data: new TextEncoder().encode(JSON.stringify(root)) },
+    ...names.map(d => ({ name: `photos/${d}.img`, data: photos[d] }))]);
 }
 
 /** Reads and checks a backup. Throws if it is not a complete, readable backup, so bad data never replaces good. */
-export async function readBackup(bytes: Uint8Array): Promise<Record<string, Value>> {
+export interface Backup { data: Record<string, Value>; photos: Record<string, Uint8Array> }
+
+export async function readBackup(bytes: Uint8Array): Promise<Backup> {
   const files = await readZip(bytes);
   const raw = files.get("data.json");
   if (!raw) throw new Error("This is not a LeanLedger backup.");
@@ -45,7 +49,9 @@ export async function readBackup(bytes: Uint8Array): Promise<Record<string, Valu
     data[k] = item.value;
   }
   checkData(data);
-  return data;
+  const photos: Record<string, Uint8Array> = {};
+  for (const [name, bytes] of files) if (name.startsWith("photos/")) photos[name.slice(7, -4)] = bytes;
+  return { data, photos };
 }
 
 /** Parses every known record the way the app will. Throws on anything it could not load. */
@@ -84,6 +90,7 @@ function checkData(data: Record<string, Value>) {
     map("daySettings", (d) => { const s = daySettingsFromJson(d); if (s.goal) macros(s.goal, "daySettings"); });
     map("weights", (v, k) => need(/^\d{4}-\d{2}-\d{2}$/.test(k) && num(v), "weights"));
     map("water", v => need(num(v), "water"));
+    map("notes", v => need(typeof v === "string", "notes"));
     map("steps", v => need(num(v), "steps"));
     const body = text("body"); if (body) { const o = JSON.parse(body); if (o.age != null) need(num(bodyFromJson(o).age), "body"); }
     for (const k of ["deficit", "correction"]) { const s = text(k); if (s != null) need(isFinite(Number(s)), k); }

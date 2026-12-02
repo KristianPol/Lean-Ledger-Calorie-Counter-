@@ -27,7 +27,8 @@ LeanLedger is a private calorie and macro tracker. It runs as a native Android a
 - Logging streak and a fasting timer (12, 14 or 16 hours). Fasting is switched off for under-18s and a BMI under 18.5.
 - Weight log with a chart.
 - Android also has a workout log with personal records and estimated one-rep max, body measurements, progress photos, a weekly summary, a weight trend, and an optional calorie adjustment estimated from your weight trend.
-- Share your diary as plain text.
+- A short note for each day.
+- Share your diary as plain text, or export it as CSV.
 
 **Your data**
 - Everything is stored on the device.
@@ -43,7 +44,7 @@ The APK is at `app/build/outputs/apk/debug/app-debug.apk`. You need the Android 
 
 ## Web app (iPhone and other browsers)
 
-A Progressive Web App in `web/`, written in TypeScript with Vite. It has no UI framework. It does not read Apple Health, so steps are typed in. The web app does not have weight photos or the other features listed as Android-only above.
+A Progressive Web App in `web/`, written in TypeScript with Vite. It has no UI framework. It does not read Apple Health, so steps are typed in. It has the same weight photos, workout log, body measurements, adaptive estimate and notes as the Android app. It does not have Health Connect steps.
 
     cd web
     npm install
@@ -53,6 +54,10 @@ A Progressive Web App in `web/`, written in TypeScript with Vite. It has no UI f
 On an iPhone, open the site in Safari, tap Share, then Add to Home Screen, and enter your data from the Home Screen icon. Clearing website data can erase it, so export a backup regularly.
 
 Pushes to `main` that change `web/` are built and published to GitHub Pages by `.github/workflows/pages.yml`.
+
+## Policies
+
+[Privacy policy](PRIVACY.md), [terms and health disclaimer](TERMS.md), [third-party licences](THIRD_PARTY.md) and [security contact](SECURITY.md). Both apps show them under Legal and privacy in the More tab.
 
 ## Notes
 

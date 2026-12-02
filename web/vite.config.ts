@@ -12,4 +12,5 @@ const serviceWorker = () => ({
   },
 });
 
-export default defineConfig({ base: "./", plugins: [serviceWorker()] });
+// The policy files live in the repo root, one level above web/, and are shown inside the app.
+export default defineConfig({ base: "./", plugins: [serviceWorker()], server: { fs: { allow: [".."] } } });

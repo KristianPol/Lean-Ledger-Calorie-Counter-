@@ -61,3 +61,11 @@ label { display: block; font-size: 14px; color: var(--muted); margin: 10px 0 4px
 .btn { display: inline-block; border-radius: 20px; padding: 10px 16px; background: var(--container); color: var(--on-container); text-decoration: none; }
 input[type="checkbox"] { width: 24px; height: 24px; min-height: 0; flex: none; accent-color: var(--primary); }
 label.row { color: var(--text); font-size: 16px; }
+.photo { width: 100%; border-radius: 12px; display: block; }
+.hidden { display: none; }
+textarea { width: 100%; border: 1px solid var(--outline); border-radius: 10px; padding: 8px 12px; background: var(--surface); font: inherit; color: inherit; resize: vertical; }
+.legal h3 { font-size: 15px; margin: 14px 0 4px; }
+.legal p, .legal li { font-size: 14px; margin: 6px 0; }
+.legal ul { padding-left: 20px; margin: 6px 0; }
+.legal a { color: var(--primary); word-break: break-all; }
+.legal code { font-size: 13px; }
