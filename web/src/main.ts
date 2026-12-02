@@ -13,6 +13,7 @@ import { IdbBackend } from "./idb";
 import { Store } from "./store";
 import { readBackup, writeBackup } from "./backup";
 import { barcodeFood, searchFoods } from "./api";
+import { startScan } from "./scan";
 import { distinctFoods, matches, matchScore, ranked } from "./search";
 import { COMMON_FOODS, SPORTS, STEPS_WARNING, burned, commonFoods, countsAsSteps, history } from "./suggestions";
 
@@ -331,6 +332,7 @@ function logView() {
 
   out.push(h("div", { class: "card" }, h("div", { class: "row" }, h("div", { class: "grow" }, form), h("div", null, mealSel)),
     h("div", { class: "row pad" }, h("button", { class: "grow", onClick: () => quickAdd() }, "Quick add"),
+      h("button", { class: "grow", onClick: () => scanSheet() }, "Scan barcode"),
       h("button", { class: "grow", onClick: () => barcodeSheet() }, "Type barcode"))), status, list);
   fill();
   return out;
@@ -396,21 +398,58 @@ function quickAdd() {
   });
 }
 
+/** Saved barcodes first, then Open Food Facts. Throws if offline. */
+async function lookupBarcode(code: string): Promise<Food | null> {
+  const cached = store.cachedBarcode(code);
+  if (cached) return cached;
+  const food = await barcodeFood(code);
+  if (food) store.addToFoodCache([{ food, barcode: code }]);
+  return food;
+}
+
+function scanSheet() {
+  sheet(close => {
+    const video = h("video", { class: "scan", playsinline: true, muted: true, autoplay: true }) as HTMLVideoElement;
+    video.muted = true;
+    const msg = h("p", { class: "muted small" }, "Starting camera…");
+    let stop: (() => void) | null = null, done = false;
+    const finish = () => { done = true; stop?.(); };
+    // Stop the camera however the sheet is closed (Cancel or tapping outside).
+    new MutationObserver((_, o) => { if (!document.contains(video)) { finish(); o.disconnect(); } })
+      .observe(document.body, { childList: true });
+    startScan(video, async code => {
+      if (done) return;
+      finish(); msg.textContent = `Found ${code}. Looking up…`;
+      try {
+        const food = await lookupBarcode(code);
+        if (!food) { err("Not found, or it has no nutrition data."); close(); return; }
+        close(); amountSheet(food);
+      } catch { err("Lookup failed. Check your connection."); close(); }
+    }).then(s => { if (done) s(); else stop = s; msg.textContent = "Point the camera at the barcode."; })
+      .catch(e => {
+        done = true;
+        msg.textContent = e?.name === "NotAllowedError"
+          ? "Camera access was blocked. Allow it in Settings, or type the barcode instead."
+          : "The camera could not start. Type the barcode instead.";
+      });
+    return [h("h2", null, "Scan barcode"), video, msg,
+      h("div", { class: "row pad" }, h("button", { class: "grow", onClick: () => { finish(); close(); barcodeSheet(); } }, "Type instead"),
+        h("button", { class: "grow", onClick: () => { finish(); close(); } }, "Cancel"))];
+  });
+}
+
 function barcodeSheet() {
   sheet(close => {
     const code = inputEl({ inputmode: "numeric", placeholder: "Barcode digits" });
-    const msg = h("p", { class: "muted small" }, "Camera scanning is not in the web version yet. Type the digits under the barcode.");
+    const msg = h("p", { class: "muted small" }, "Type the digits under the barcode.");
     return [h("h2", null, "Find by barcode"), ...field("Barcode", code), msg,
       h("div", { class: "row pad" }, h("span", { class: "grow" }), h("button", { onClick: close }, "Cancel"),
         h("button", { class: "primary", onClick: async () => {
           const c = num(code).replace(/\s/g, "");
           if (!/^\d{6,14}$/.test(c)) return err("A barcode has 6 to 14 digits.");
           msg.textContent = "Looking up…";
-          let food: Food | null = store.cachedBarcode(c);
-          if (!food) {
-            try { food = await barcodeFood(c); } catch { msg.textContent = "Lookup failed. Check your connection."; return; }
-            if (food) store.addToFoodCache([{ food, barcode: c }]);
-          }
+          let food: Food | null;
+          try { food = await lookupBarcode(c); } catch { msg.textContent = "Lookup failed. Check your connection."; return; }
           if (!food) { msg.textContent = "Not found, or it has no nutrition data."; return; }
           close(); amountSheet(food);
         } }, "Look up"))];
@@ -484,6 +523,11 @@ function moreView() {
     h("div", { class: "pad" }),
     h("button", { class: "block", onClick: () => restorePick() }, "Restore from backup"),
     safety && h("div", { class: "pad" }, h("button", { class: "block", onClick: () => undoRestore() }, "Undo last restore"))));
+
+  if (/Android/i.test(navigator.userAgent)) {
+    out.push(h("div", { class: "card row between" }, h("span", { class: "grow" }, "Android app"),
+      h("a", { class: "btn", href: "./LeanLedger.apk", download: "LeanLedger.apk" }, "Download APK")));
+  }
 
   out.push(h("div", { class: "card" }, h("h2", null, "Install on iPhone"),
     h("ol", { class: "small" }, h("li", null, "Open this page in Safari."), h("li", null, "Tap Share, then Add to Home Screen."),

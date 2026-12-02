@@ -1,5 +1,60 @@
 # LeanLedger
 
+LeanLedger is a private calorie and macro tracker. It runs as a native Android app and as a web app for iPhone. All data stays on your phone. There are no accounts, no server, no ads and no analytics.
+
+## What it does
+
+**Targets**
+- A short setup quiz estimates your calories and macros from your sex, age, height, weight, activity and goal (lose, maintain or gain), using the Mifflin-St Jeor equation.
+- You can edit the targets by hand, or set them as percentages or per weekday (Android).
+- When you choose weight loss, the daily target follows what you burn: resting calories, plus digestion, exercise and steps, minus your chosen deficit. The deficit is limited to a quarter of your burn, and the target never drops below a minimum.
+- Under-18s and people with a BMI under 18.5 never get a calorie deficit.
+- Past days keep the settings they had, so changing a goal never rewrites history.
+
+**Logging food**
+- Search foods by name using the Open Food Facts database, with ranked results that ignore accents and word order. Found foods are saved for offline use.
+- Recent and often-logged foods, plus a list of common foods for each meal.
+- Look up a barcode with the camera or by typing the digits.
+- Quick Add for calories and macros without a food.
+- Choose servings or grams and a meal, with a live preview. Edit, delete and undo entries.
+- Android also has custom foods, saved meals, recipes, favourites and copying a meal from another day.
+
+**Tracking**
+- Daily diary with a calorie ring and protein, carb and fat bars.
+- Water with a daily goal.
+- Manual exercise logging, with calories estimated from the activity and your weight. A warning appears when an exercise is probably already counted in your steps.
+- Steps: typed in on the web, and read from Health Connect on Android.
+- Logging streak and a fasting timer (12, 14 or 16 hours). Fasting is switched off for under-18s and a BMI under 18.5.
+- Weight log with a chart.
+- Android also has a workout log with personal records and estimated one-rep max, body measurements, progress photos, a weekly summary, a weight trend, and an optional calorie adjustment estimated from your weight trend.
+- Share your diary as plain text.
+
+**Your data**
+- Everything is stored on the device.
+- Export one backup ZIP and restore it later. Restore checks the whole file first and keeps a safety copy you can undo to. The web and Android apps use the same backup format.
+
+## Android app
+
+Native Kotlin with Material 3. Source is in `app/`.
+
     ./gradlew testDebugUnitTest assembleDebug
 
-APK: app/build/outputs/apk/debug/app-debug.apk. Needs the Android SDK (set in local.properties).
+The APK is at `app/build/outputs/apk/debug/app-debug.apk`. You need the Android SDK, set in `local.properties`.
+
+## Web app (iPhone and other browsers)
+
+A Progressive Web App in `web/`, written in TypeScript with Vite. It has no UI framework. It does not read Apple Health, so steps are typed in. The web app does not have weight photos or the other features listed as Android-only above.
+
+    cd web
+    npm install
+    npm test
+    npm run dev
+
+On an iPhone, open the site in Safari, tap Share, then Add to Home Screen, and enter your data from the Home Screen icon. Clearing website data can erase it, so export a backup regularly.
+
+Pushes to `main` that change `web/` are built and published to GitHub Pages by `.github/workflows/pages.yml`.
+
+## Notes
+
+- The numbers are estimates and not medical advice.
+- Food data comes from [Open Food Facts](https://openfoodfacts.org) under the Open Database License. The only thing sent from your phone is the food search or barcode you type.
