@@ -1,0 +1,37 @@
+package local.caloriecounter
+
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class DaysTest {
+    private val base = Macros(2000.0, 150.0, 200.0, 66.7)
+    private val adult = Body(Sex.MALE, 30, 180.0, 90.0)
+
+    @Test fun savedCopyKeepsItsOwnWeightAndSettings() {
+        // weight 80 gives BMR 1780; plus 520 added, minus 500
+        val day = DaySettings(base, 500.0, adult, 80.0)
+        assertEquals(day, DaySettings.fromJson(JSONObject(day.toJson().toString())))
+        assertEquals(1800.0, day.target(520.0)!!.goal.kcal, 0.0)
+        assertEquals(1900.0, day.copy(correction = 100.0).target(520.0)!!.goal.kcal, 0.0)
+    }
+
+    @Test fun tefSettingIsSavedWithTheDay() {
+        val off = DaySettings(base, 500.0, adult, 80.0, countTef = false)
+        assertEquals(off, DaySettings.fromJson(JSONObject(off.toJson().toString())))
+        // Copies from earlier versions have no entry and counted TEF.
+        assertEquals(true, DaySettings.fromJson(off.toJson().apply { remove("countTef") }).countTef)
+    }
+
+    @Test fun fixedTargetsIgnoreBurn() {
+        for (day in listOf(
+            DaySettings(base, null, adult, 80.0, 200.0), DaySettings(base, 500.0, adult.copy(age = 17), 80.0),
+            DaySettings(base, 500.0, adult, 55.0), DaySettings(base, 500.0, null, 80.0),
+        )) assertEquals(base, day.target(900.0)!!.goal)
+        val empty = DaySettings(null, null, null, null)
+        assertNull(empty.target(0.0))
+        assertEquals(empty, DaySettings.fromJson(empty.toJson()))
+        assertEquals(0.0, empty.stepCalories(10_000), 0.0)
+    }
+}

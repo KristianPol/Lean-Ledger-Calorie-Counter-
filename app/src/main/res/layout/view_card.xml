@@ -1,0 +1,7 @@
+<com.google.android.material.card.MaterialCardView xmlns:android="http://schemas.android.com/apk/res/android"
+    style="@style/Card">
+
+    <LinearLayout
+        android:id="@+id/body"
+        style="@style/CardBody" />
+</com.google.android.material.card.MaterialCardView>

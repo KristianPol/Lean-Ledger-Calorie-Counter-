@@ -1,0 +1,16 @@
+<resources>
+    <color name="primary">#6CB0FF</color>
+    <color name="on_primary">#002A57</color>
+    <color name="container">#0F3A6B</color>
+    <color name="on_container">#DCEBFF</color>
+    <color name="background">#000000</color>
+    <color name="surface">#16181D</color>
+    <color name="on_surface">#F1F2F5</color>
+    <color name="on_surface_variant">#B4BAC6</color>
+    <color name="outline">#838A98</color>
+    <color name="track">#30343C</color>
+    <color name="carbs">#4FD1BF</color>
+    <color name="fat">#C493F5</color>
+    <color name="protein">#FFB84D</color>
+    <bool name="light_bars">false</bool>
+</resources>

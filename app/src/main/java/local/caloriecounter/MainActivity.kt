@@ -1,0 +1,703 @@
+package local.caloriecounter
+
+import android.content.Intent
+import android.health.connect.HealthPermissions
+import android.graphics.ImageDecoder
+import android.net.Uri
+import android.os.Bundle
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
+import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
+import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
+import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.widget.doAfterTextChanged
+import com.google.android.material.bottomnavigation.BottomNavigationView
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.materialswitch.MaterialSwitch
+import com.google.android.material.progressindicator.CircularProgressIndicator
+import java.io.File
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.time.format.TextStyle
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import com.google.android.material.R as MaterialR
+
+class MainActivity : AppCompatActivity() {
+    lateinit var store: Store
+        private set
+    private lateinit var page: LinearLayout
+    private lateinit var tabs: BottomNavigationView
+    private var date: LocalDate = LocalDate.now()
+
+    /** Day waiting for the photo picker to return. Saved in case Android recreates the activity. */
+    private var photoDay: String? = null
+    private val pickPhoto = registerForActivityResult(PickVisualMedia()) { uri -> uri?.let(::savePhoto) }
+
+    private val askForSteps = registerForActivityResult(RequestPermission()) { granted ->
+        if (granted) syncSteps(announce = true)
+        else toast("No access to steps. You can allow it with Open Health Connect access.")
+        render()
+    }
+
+    private val saveBackup = registerForActivityResult(CreateDocument("application/zip")) { uri ->
+        uri?.let(::exportBackup)
+    }
+    private val pickBackup = registerForActivityResult(OpenDocument()) { uri -> uri?.let(::confirmRestore) }
+
+    private fun connectSteps() {
+        if (hasHealthConnect) askForSteps.launch(HealthPermissions.READ_STEPS)
+    }
+
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        store = Store(this)
+        state?.getString("date")?.let { date = LocalDate.parse(it) }
+        photoDay = state?.getString("photoDay")
+        setContentView(R.layout.activity_main)
+        findViewById<View>(R.id.root).padForSystemBars()
+        page = findViewById(R.id.page)
+        tabs = findViewById(R.id.tabs)
+        state?.getInt("tab")?.let { tabs.selectedItemId = it }
+        tabs.setOnItemSelectedListener {
+            if (it.itemId == R.id.tab_add) {
+                // The centre button opens a menu and keeps the current tab selected.
+                val day = if (tabs.selectedItemId == R.id.tab_diary) date else LocalDate.now()
+                addMenu(diaryTarget(day.toString(), mealForNow()))
+                false
+            } else {
+                page.post { render(); findViewById<ScrollView>(R.id.scroll).scrollTo(0, 0) }
+                true
+            }
+        }
+        if (state == null && store.goal == null) startQuiz()
+    }
+
+    // Also picks up goals saved by the quiz.
+    override fun onResume() {
+        super.onResume()
+        render()
+        syncSteps()
+    }
+
+    override fun onSaveInstanceState(out: Bundle) {
+        super.onSaveInstanceState(out)
+        out.putString("date", date.toString())
+        out.putString("photoDay", photoDay)
+        out.putInt("tab", tabs.selectedItemId)
+    }
+
+    private fun startQuiz() = startActivity(Intent(this, QuizActivity::class.java))
+
+    private fun mealForNow() = when (LocalTime.now().hour) {
+        in 4..10 -> MEALS[0]
+        in 11..15 -> MEALS[1]
+        in 16..21 -> MEALS[2]
+        else -> MEALS[3]
+    }
+
+    fun render() {
+        store.keepHistory()
+        page.removeAllViews()
+        when (tabs.selectedItemId) {
+            R.id.tab_diary -> diaryTab()
+            R.id.tab_progress -> progressTab()
+            R.id.tab_more -> moreTab()
+            else -> dashboardTab()
+        }
+    }
+
+    fun <T> background(work: () -> T, done: (Result<T>) -> Unit) {
+        Thread {
+            val result = runCatching(work)
+            runOnUiThread { if (!isFinishing && !isDestroyed) done(result) }
+        }.start()
+    }
+
+    // ---- Home ----
+
+    private fun dashboardTab() {
+        val today = LocalDate.now()
+        val eaten = total(store.entries(today.toString()))
+        val target = store.targetFor(today)
+        val goal = target?.goal
+        // A calculated target already contains the burned calories. A fixed one gets them added.
+        val calculated = target?.deficit != null
+        val added = if (calculated) 0.0 else store.addedCalories(today.toString())
+        page.addView(title("Today"), spaced(R.dimen.space_m))
+        val days = streak(store.loggedDates(), today)
+        page.addView(muted(
+            if (days == 0) "Log a food to start a streak."
+            else "Logging streak: $days ${if (days == 1) "day" else "days"}",
+        ), spaced(R.dimen.space_m))
+
+        card(page) { box ->
+            box.addView(heading("Calories"))
+            box.addView(muted(if (calculated) "Today's target − food" else "Goal − food + burned"))
+            if (goal == null) {
+                box.addView(text("${eaten.kcal.whole()} kcal eaten"), spaced(top = R.dimen.space_m))
+                box.addView(button("Set your targets") { startQuiz() }, spaced(top = R.dimen.space_s))
+                return@card
+            }
+            val budget = goal.kcal + added
+            val left = budget - eaten.kcal
+            val ring = ring(R.dimen.ring, R.dimen.ring_width, eaten.kcal, budget, R.color.primary,
+                "${abs(left).whole()}\n${if (left >= 0) "Remaining" else "Over"}", MaterialR.attr.textAppearanceTitleLarge)
+            val numbers = column(R.dimen.space_xs).apply {
+                listOfNotNull(
+                    (if (calculated) "Target" else "Goal") to goal.kcal, "Food" to eaten.kcal,
+                    if (calculated) null else "Burned" to added,
+                ).forEachIndexed { i, (label, value) ->
+                    addView(muted(label), spaced(top = if (i == 0) null else R.dimen.space_s))
+                    addView(heading(value.whole()))
+                }
+            }
+            box.addView(hrow(ring to wrap(), numbers to weighted().apply { marginStart = px(R.dimen.space_l) }),
+                spaced(top = R.dimen.space_m))
+        }
+
+        card(page) { breakdownCard(it, today, eaten) }
+
+        if (goal != null) card(page) { box ->
+            box.addView(heading("Macros"))
+            val row = hrow()
+            listOf(
+                Triple("Carbs", eaten.carbs to goal.carbs, R.color.carbs),
+                Triple("Fat", eaten.fat to goal.fat, R.color.fat),
+                Triple("Protein", eaten.protein to goal.protein, R.color.protein),
+            ).forEach { (name, v, color) ->
+                val left = v.second - v.first
+                row.addView(column(R.dimen.space_xs).apply {
+                    gravity = android.view.Gravity.CENTER_HORIZONTAL
+                    addView(text(name, MaterialR.attr.textAppearanceTitleSmall)
+                        .apply { setTextColor(getColor(color)) }.centered(), spaced())
+                    addView(ring(R.dimen.mini_ring, R.dimen.mini_ring_width, v.first, v.second, color,
+                        v.first.whole(), MaterialR.attr.textAppearanceTitleMedium),
+                        wrap().apply { topMargin = px(R.dimen.space_xs); bottomMargin = px(R.dimen.space_xs) })
+                    addView(muted("/${v.second.whole()} g").centered(), spaced())
+                    addView(muted("${abs(left).whole()} g ${if (left >= 0) "left" else "over"}").centered(), spaced())
+                }, weighted())
+            }
+            box.addView(row, spaced(top = R.dimen.space_m))
+        }
+
+        card(page) { stepsCard(it, today.toString(), ::connectSteps) }
+        card(page) { waterCard(it, today.toString()) }
+        card(page) { fastingCard(it, ::startQuiz) }
+
+        val history = store.weights()
+        if (history.isNotEmpty()) card(page) { box ->
+            box.addView(heading("Weight"))
+            box.addView(chart(history), chartParams())
+        }
+    }
+
+    /** Where the day's burned calories come from, and the target when it is calculated from them. */
+    private fun breakdownCard(box: LinearLayout, day: LocalDate, eaten: Macros) {
+        val key = day.toString()
+        val exercise = store.exercises(key).sumOf { it.kcal }
+        val walked = store.stepCalories(key)
+        val digestion = tef(eaten)
+        val settings = store.settingsFor(day)
+        val body = settings.currentBody()
+
+        fun line(label: String, detail: String?, value: String) {
+            box.addView(listRow(label, detail, value).apply { minimumHeight = 0 }, spaced())
+            box.addView(divider())
+        }
+        box.addView(heading("Energy breakdown"))
+        box.addView(muted("Estimated calories burned"), spaced(bottom = R.dimen.space_xs))
+        line("BMR", if (body == null) "Retake the quiz to see it" else "At rest, for a full day",
+            body?.bmr?.whole() ?: "—")
+        line("TEF", if (settings.countTef) "Digesting the food logged" else "Shown only, not counted",
+            digestion.whole())
+        line("Exercise", "What you logged", exercise.whole())
+        line("Steps", "${store.steps(key)} steps", walked.whole())
+        if (body == null) return
+        val adjustment = if (settings.usesBurn()) settings.correction else 0.0
+        if (adjustment != 0.0) {
+            line("Trend adjustment", "Approved from your weight trend", (if (adjustment > 0) "+" else "") + adjustment.whole())
+        }
+        val burnedTotal = body.bmr + (if (settings.countTef) digestion else 0.0) + exercise + walked + adjustment
+        line("Total burned", "Other daily movement is not included", burnedTotal.whole())
+        line("Food eaten", null, eaten.kcal.whole())
+        val target = store.targetFor(day)
+        target?.deficit?.let { planned ->
+            line(
+                "Calorie target",
+                if (target.atMinimum) "Held at the minimum" else "Total burned − ${planned.whole()}",
+                target.goal.kcal.whole(),
+            )
+        }
+        // No deficit is shown to people the app never gives a deficit to, or for a day without food.
+        if (allowedAim(body, Aim.LOSE) == Aim.MAINTAIN || eaten.kcal <= 0) return
+        val difference = burnedTotal - eaten.kcal
+        line(
+            if (difference >= 0) "Deficit" else "Surplus",
+            if (day == LocalDate.now()) "So far. The day is not over." else "Based on what was logged",
+            abs(difference).whole(),
+        )
+    }
+
+    private fun ring(
+        size: Int, width: Int, value: Double, goal: Double, color: Int, label: String, appearance: Int,
+    ) = FrameLayout(this).apply {
+        val side = px(size)
+        addView(CircularProgressIndicator(context).apply {
+            indicatorSize = side
+            // The default 4 dp inset shifts the ring away from the centred label.
+            indicatorInset = 0
+            trackThickness = px(width)
+            trackColor = getColor(R.color.track)
+            setIndicatorColor(
+                if (value > goal) themeColor(this, androidx.appcompat.R.attr.colorError) else getColor(color),
+            )
+            max = goal.roundToInt().coerceAtLeast(1)
+            progress = value.roundToInt().coerceIn(0, max)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }, FrameLayout.LayoutParams(side, side))
+        addView(text(label, appearance).centered(), FrameLayout.LayoutParams(side, side))
+    }
+
+    // ---- Diary ----
+
+    private fun diaryTab() {
+        val day = store.entries(date.toString())
+        val target = store.targetFor(date)
+        val goal = target?.goal
+        val calculated = target?.deficit != null
+        val eaten = total(day)
+        val workouts = store.exercises(date.toString())
+        val exercise = workouts.sumOf { it.kcal }
+
+        page.addView(hrow(
+            iconButton(R.drawable.ic_prev, "Previous day") { date = date.minusDays(1); render() } to wrap(),
+            heading(
+                when (date) {
+                    LocalDate.now() -> "Today"
+                    LocalDate.now().minusDays(1) -> "Yesterday"
+                    else -> date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
+                },
+            ).centered() to weighted(),
+            iconButton(R.drawable.ic_next, "Next day") { date = date.plusDays(1); render() } to wrap(),
+        ), spaced(R.dimen.space_s))
+
+        card(page) { box ->
+            box.addView(heading("Calories remaining"))
+            if (goal == null) box.addView(muted("Set targets in More to see what remains."))
+            else {
+                val added = if (calculated) 0.0 else store.addedCalories(date.toString())
+                val left = goal.kcal - eaten.kcal + added
+                fun term(value: String, label: String) = column(R.dimen.space_xs).apply {
+                    setPadding(0, 0, 0, 0)
+                    addView(text(value, MaterialR.attr.textAppearanceTitleMedium).centered(), spaced())
+                    addView(muted(label).centered(), spaced())
+                }
+                val result = term(left.whole(), "Left")
+                if (left < 0) (result.getChildAt(0) as android.widget.TextView)
+                    .setTextColor(themeColor(result, androidx.appcompat.R.attr.colorError))
+                val parts = mutableListOf<Pair<View, LinearLayout.LayoutParams>>(
+                    term(goal.kcal.whole(), if (calculated) "Target" else "Goal") to weighted(),
+                    text("−") to wrap(),
+                    term(eaten.kcal.whole(), "Food") to weighted(),
+                )
+                if (!calculated) {
+                    parts.add(text("+") to wrap())
+                    parts.add(term(added.whole(), "Burned") to weighted())
+                }
+                parts.add(text("=") to wrap())
+                parts.add(result to weighted())
+                box.addView(hrow(*parts.toTypedArray()), spaced(top = R.dimen.space_s))
+            }
+        }
+
+        card(page) { breakdownCard(it, date, eaten) }
+
+        for (meal in MEALS) {
+            val items = day.filter { it.meal == meal }
+            card(page) { box ->
+                box.addView(hrow(
+                    heading(meal) to weighted(),
+                    heading(if (items.isEmpty()) "" else total(items).kcal.whole()) to wrap(),
+                ), spaced())
+                for (e in items) {
+                    box.addView(divider())
+                    val detail = e.grams?.let { "${it.show()} g · " } ?: ""
+                    box.addView(listRow(
+                        e.name,
+                        "${detail}C ${e.macros.carbs.whole()} · F ${e.macros.fat.whole()} · P ${e.macros.protein.whole()}",
+                        e.macros.kcal.whole(),
+                    ) { editEntry(e) }, spaced())
+                }
+                box.addView(divider())
+                val actions = hrow(link("+ Add food", "Add food to $meal") {
+                    addMenu(diaryTarget(date.toString(), meal))
+                } to weighted())
+                // page stays on screen when its contents are redrawn, so the Undo bar can attach to it.
+                actions.addView(link("Copy meal", "Copy an earlier meal to $meal") {
+                    copyMeal(date.toString(), meal, page)
+                }.apply { setPadding(0, paddingTop, px(R.dimen.space_s), paddingBottom) }, wrap())
+                if (items.isNotEmpty()) actions.addView(link("Save as meal", "Save $meal as a meal") {
+                    // Saved items drop their date; each gets a new id.
+                    mealBuilder(null, recipe = false, start = items.map { it.copy(id = newId(), date = "", meal = "") })
+                }, wrap())
+                box.addView(actions, spaced(top = R.dimen.space_xs))
+            }
+        }
+
+        card(page) { waterCard(it, date.toString()) }
+        card(page) { diaryWorkoutCard(it, date.toString()) }
+
+        card(page) { box ->
+            box.addView(hrow(
+                heading("Exercise") to weighted(),
+                heading(if (workouts.isEmpty()) "" else exercise.whole()) to wrap(),
+            ), spaced())
+            for (w in workouts) {
+                box.addView(divider())
+                box.addView(listRow(w.name, null, w.kcal.whole()) { exerciseDialog(w.date, w) }, spaced())
+            }
+            if (store.steps(date.toString()) > 0 && workouts.any { countsAsSteps(it.name) }) {
+                box.addView(muted(STEPS_WARNING).apply {
+                    setTextColor(themeColor(this, androidx.appcompat.R.attr.colorError))
+                }, spaced(top = R.dimen.space_s))
+            }
+            box.addView(divider())
+            box.addView(link("+ Add exercise") { exerciseBrowser(date.toString()) }, spaced(top = R.dimen.space_xs))
+        }
+
+        page.addView(outlined("Nutrition") { dayNutrition(day, goal) }, spaced(R.dimen.space_m))
+        page.addView(outlined("Share diary") { shareDiary() }, spaced(R.dimen.space_m))
+    }
+
+    /**
+     * Edits [current], or adds a new exercise, optionally pre-filled from an old one or a recommendation.
+     * For a recommendation, typing the minutes fills in an estimate that can still be changed.
+     */
+    fun exerciseDialog(
+        day: String, current: Exercise? = null, template: Exercise? = null, sport: Sport? = null,
+        suggestedName: String = "", onSaved: () -> Unit = {},
+    ) {
+        val filled = current ?: template
+        val name = field("Exercise, for example Running")
+        name.edit.setText(filled?.name ?: sport?.name ?: suggestedName)
+        val kcal = number("Calories burned (kcal)", filled?.kcal)
+        val views = mutableListOf<View>(name.layout)
+        val weight = store.weights().firstOrNull()?.second
+        if (sport != null && weight != null) {
+            val minutes = number("Minutes")
+            minutes.edit.doAfterTextChanged {
+                val time = parseAmount(minutes.string)
+                kcal.edit.setText(time?.let { burned(sport.met, weight, it).whole() }.orEmpty())
+            }
+            views.add(minutes.layout)
+            views.add(muted("Estimate from your last logged weight, without resting calories. You can change it."))
+        }
+        views.add(kcal.layout)
+        val warning = muted(STEPS_WARNING).apply {
+            setTextColor(themeColor(this, androidx.appcompat.R.attr.colorError))
+        }
+        fun checkSteps() {
+            warning.visibility =
+                if (store.steps(day) > 0 && countsAsSteps(name.string)) View.VISIBLE else View.GONE
+        }
+        name.edit.doAfterTextChanged { checkSteps() }
+        checkSteps()
+        views.add(warning)
+        form(
+            if (current == null) "Add exercise" else "Edit exercise", views, "Save",
+            onDelete = current?.let { { store.deleteExercise(it.id); render() } },
+        ) {
+            val spent = kcal.amount(positive = true)
+            if (spent != null) {
+                store.saveExercise(Exercise(current?.id ?: newId(), day, name.string.ifEmpty { "Exercise" }, spent))
+                render()
+                onSaved()
+            }
+            spent != null
+        }
+    }
+
+    private fun dayNutrition(day: List<Entry>, goal: Macros?) {
+        val screen = screen("Nutrition")
+        val eaten = total(day)
+        if (goal != null) card(screen.body) { box ->
+            box.addView(heading("Eaten and target"))
+            listOf(
+                Triple("Calories (kcal)", eaten.kcal, goal.kcal), Triple("Carbs (g)", eaten.carbs, goal.carbs),
+                Triple("Fat (g)", eaten.fat, goal.fat), Triple("Protein (g)", eaten.protein, goal.protein),
+            ).forEach { (label, value, target) ->
+                box.addView(listRow(label, null, "${value.whole()} / ${target.whole()}"), spaced())
+            }
+        }
+        // A nutrient total is incomplete when only some of the foods report it.
+        val sums = mutableMapOf<String, Double>()
+        day.forEach { e -> e.extra.forEach { (k, v) -> sums.merge(k, v, Double::plus) } }
+        val partial = sums.keys.filter { key -> day.any { key !in it.extra } }.toSet()
+        card(screen.body) { nutritionFacts(it, eaten, sums, partial) }
+    }
+
+    // ---- Progress ----
+
+    /** The weigh-ins in [shown], with the trend worked out from [all] so a short range does not restart it. */
+    private fun chart(shown: List<Pair<String, Double>>, all: List<Pair<String, Double>> = shown): LineChartView {
+        val points = shown.map { LocalDate.parse(it.first) to it.second }
+        val dates = points.map { it.first }.toSet()
+        val trend = weightTrend(all.map { LocalDate.parse(it.first) to it.second }).filter { it.first in dates }
+        return LineChartView(this, points, trend)
+    }
+
+    private fun chartParams() = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, px(R.dimen.chart))
+        .apply { topMargin = px(R.dimen.space_m) }
+
+    private fun progressTab() {
+        page.addView(title("Progress"), spaced(R.dimen.space_m))
+        val history = store.weights()
+        var days = 90L
+        card(page) { box ->
+            box.addView(heading("Weight (kg)"))
+            if (history.isEmpty()) box.addView(muted("No weigh-ins yet."))
+            else {
+                val (latestDay, latest) = history.first()
+                box.addView(text("${latest.show()} kg", MaterialR.attr.textAppearanceHeadlineMedium))
+                val change = latest - history.last().second
+                box.addView(muted(
+                    "Last logged $latestDay" + if (history.size > 1)
+                        "\n${if (change > 0) "+" else ""}${change.show()} kg since ${history.last().first}" else "",
+                ))
+                val smoothed = weightTrend(history.map { LocalDate.parse(it.first) to it.second }).last().second
+                box.addView(muted("Trend: ${smoothed.show()} kg. The line is the trend, the dots are weigh-ins."),
+                    spaced(top = R.dimen.space_s))
+                val holder = column().apply { setPadding(0, 0, 0, 0) }
+                fun draw() {
+                    holder.removeAllViews()
+                    val from = LocalDate.now().minusDays(days).toString()
+                    val shown = history.filter { days == 0L || it.first >= from }
+                    if (shown.isEmpty()) holder.addView(muted("No weigh-ins in this period."), spaced(top = R.dimen.space_m))
+                    else holder.addView(chart(shown, history), chartParams())
+                }
+                val ranges = listOf(30L, 90L, 365L, 0L)
+                box.addView(chips(listOf("1 month", "3 months", "1 year", "All"), 1) { days = ranges[it]; draw() },
+                    spaced(top = R.dimen.space_s))
+                box.addView(holder, spaced())
+                draw()
+            }
+            box.addView(button("Log weight") { weightDialog(LocalDate.now().toString()) }, spaced(top = R.dimen.space_m))
+        }
+        card(page) { strengthCard(it) }
+        card(page) { weekCard(it) }
+        card(page) { estimateCard(it) }
+        card(page) { measurementsCard(it) }
+        card(page) { photoCompareCard(it) }
+        if (history.isNotEmpty()) card(page) { box ->
+            box.addView(heading("Entries"))
+            for ((day, kg) in history) {
+                val hasPhoto = store.photo(day).exists()
+                box.addView(listRow(day, if (hasPhoto) "Has a photo" else null, "${kg.show()} kg") { weightEntry(day, kg) }, spaced())
+                box.addView(divider())
+            }
+        }
+    }
+
+    private fun weightEntry(day: String, kg: Double) {
+        val screen = screen(day)
+        card(screen.body) { box ->
+            box.addView(title("${kg.show()} kg"))
+            box.addView(button("Change weight") { screen.close(); weightDialog(day) }, spaced(top = R.dimen.space_m))
+            val photo = store.photo(day)
+            box.addView(outlined(if (photo.exists()) "Replace photo" else "Add progress photo") {
+                screen.close()
+                choosePhoto(day)
+            }, spaced(top = R.dimen.space_s))
+            if (photo.exists()) {
+                val view = ImageView(this).apply {
+                    adjustViewBounds = true
+                    contentDescription = "Progress photo for $day"
+                }
+                box.addView(view, spaced(top = R.dimen.space_m))
+                loadPhoto(photo, view)
+                box.addView(link("Remove photo") {
+                    confirm("Remove this photo?", "Remove") { photo.delete(); screen.close(); render() }
+                }, spaced(top = R.dimen.space_s))
+            }
+        }
+    }
+
+    /** Decodes at a reduced size off the main thread. ImageDecoder also applies the camera rotation. */
+    fun loadPhoto(file: File, view: ImageView) {
+        val limit = px(R.dimen.photo) * 2
+        background({
+            ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
+                var sample = 1
+                while (maxOf(info.size.width, info.size.height) / sample > limit) sample *= 2
+                decoder.setTargetSampleSize(sample)
+            }
+        }) { result -> result.onSuccess(view::setImageBitmap).onFailure { toast("Could not open the photo.") } }
+    }
+
+    private fun choosePhoto(day: String) {
+        photoDay = day
+        pickPhoto.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
+    }
+
+    /** Copies the picked image into private app storage. */
+    private fun savePhoto(uri: Uri) {
+        val day = photoDay ?: return
+        val target = store.photo(day)
+        background({
+            val temp = File(target.path + ".tmp")
+            try {
+                contentResolver.openInputStream(uri)!!.use { input -> temp.outputStream().use(input::copyTo) }
+                check(temp.renameTo(target))
+            } finally {
+                temp.delete()
+            }
+        }) { result ->
+            result.onSuccess { toast("Photo saved") }.onFailure { toast("Could not save the photo.") }
+            render()
+        }
+    }
+
+    private fun weightDialog(day: String) {
+        val current = store.weights().firstOrNull { it.first == day }?.second
+        val input = number("Weight in kg", current)
+        form(
+            "Weight on $day", listOf(input.layout), "Save",
+            onDelete = current?.let {
+                { confirm("Delete the weigh-in for $day and its photo?") { store.setWeight(day, null); render() } }
+            },
+        ) {
+            val kg = input.amount(positive = true)
+            if (kg != null) {
+                store.setWeight(day, kg)
+                render()
+            }
+            kg != null
+        }
+    }
+
+    // ---- More: goals ----
+
+    private fun describe(g: Macros) =
+        "${g.kcal.whole()} kcal · C ${g.carbs.whole()} g · F ${g.fat.whole()} g · P ${g.protein.whole()} g"
+
+    private fun moreTab() {
+        page.addView(title("More"), spaced(R.dimen.space_m))
+        card(page) { box ->
+            box.addView(heading("Daily targets"))
+            val g = store.goal
+            box.addView(muted(g?.let(::describe) ?: "No targets yet."), spaced(top = R.dimen.space_xs))
+            val chosen = store.deficit
+            if (g != null) box.addView(muted(
+                if (chosen != null) "Calories change daily: BMR + ${if (store.countTef) "TEF + " else ""}exercise + steps − ${chosen.whole()}, " +
+                    "with limits. The numbers above set protein and the fat to carbs ratio. Editing targets makes them fixed."
+                else "Fixed target. Burned calories are added to it. For a target based on what you burn, " +
+                    "retake the quiz and choose weight loss.",
+            ), spaced(top = R.dimen.space_s))
+            box.addView(MaterialSwitch(this).apply {
+                text = "Count TEF as burned calories"
+                isChecked = store.countTef
+                minHeight = px(R.dimen.touch)
+                setOnCheckedChangeListener { _, on ->
+                    store.countTef = on
+                    // The trend adjustment was worked out with the old setting.
+                    val reset = store.correction != 0.0
+                    if (reset) store.setCorrection(0.0)
+                    render()
+                    if (reset) toast("The trend adjustment was removed, because it depended on this setting.")
+                }
+            }, spaced(top = R.dimen.space_s))
+            box.addView(muted("Off: TEF is still shown, but does not change your target from today."), spaced())
+            box.addView(button(if (g == null) "Take the quiz" else "Retake the quiz") { startQuiz() },
+                spaced(top = R.dimen.space_m))
+            box.addView(outlined("Edit targets") {
+                editGoal("Every-day targets (fixed)", store.goal) {
+                    store.goal = it
+                    store.deficit = null
+                }
+            }, spaced(top = R.dimen.space_s))
+        }
+        card(page) { box ->
+            box.addView(heading("Targets by weekday"))
+            box.addView(muted("Tap a day to give it different targets. The quiz does not change these."))
+            for (day in DayOfWeek.values()) {
+                val own = store.weekdayGoal(day.value)
+                val name = day.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
+                box.addView(listRow(name, own?.let(::describe) ?: "Uses daily targets", if (own == null) "" else "Custom") {
+                    editGoal(
+                        "$name targets", own ?: store.goal,
+                        onReset = if (own == null) null else ({ store.setWeekdayGoal(day.value, null); render() }),
+                    ) { store.setWeekdayGoal(day.value, it) }
+                }, spaced())
+                box.addView(divider())
+            }
+        }
+        card(page) { box ->
+            backupCard(
+                box,
+                export = { saveBackup.launch("leanledger-backup-${LocalDate.now()}.zip") },
+                // Some file apps label ZIP files differently, so any file can be picked. It is checked before use.
+                import = { pickBackup.launch(arrayOf("*/*")) },
+            )
+        }
+        card(page) { box ->
+            box.addView(heading("About your data"))
+            box.addView(muted(
+                "Your diary, steps and photos are stored by the app on this phone and are not sent to the food service. " +
+                    "Android backup may copy app data if it is turned on. " +
+                    "Food data: Open Food Facts (openfoodfacts.org), ODbL. Entries are community-made, so check them.",
+            ), spaced(top = R.dimen.space_s))
+        }
+    }
+
+    /** Targets entered in grams, or as percentages of calories. */
+    private fun editGoal(heading: String, current: Macros?, onReset: (() -> Unit)? = null, onSave: (Macros) -> Unit) {
+        var percent = false
+        val kcal = number("Calories (kcal)", current?.kcal)
+        val grams = listOf(current?.carbs, current?.fat, current?.protein)
+        val names = listOf("Carbs", "Fat", "Protein")
+        val inputs = names.mapIndexed { i, name -> number("$name (g)", grams[i]) }
+        val unit = chips(listOf("Grams", "Percent of calories"), 0) { picked ->
+            percent = picked == 1
+            val energy = parseAmount(kcal.string)?.takeIf { it > 0 }
+            inputs.forEachIndexed { i, input ->
+                val perGram = if (i == 1) 9 else 4
+                val value = parseAmount(input.string)
+                input.layout.hint = "${names[i]} (${if (percent) "%" else "g"})"
+                input.edit.setText(
+                    if (value == null || energy == null) ""
+                    else if (percent) (value * perGram / energy * 100).whole()
+                    else (energy * value / 100 / perGram).whole(),
+                )
+            }
+        }
+        val views = listOf<View>(kcal.layout, unit) + inputs.map { it.layout }
+        form(
+            heading, views, "Save",
+            onDelete = onReset, deleteLabel = "Use daily targets",
+        ) {
+            val energy = kcal.amount(positive = true)
+            val values = inputs.map { it.amount() }
+            if (energy == null || values.any { it == null }) return@form false
+            if (percent && abs(values.sumOf { it!! } - 100) > 1) {
+                toast("The three percentages must add up to 100. Now: ${values.sumOf { it!! }.show()}")
+                return@form false
+            }
+            val (carbs, fat, protein) = values.map { it!! }
+            onSave(if (percent) fromPercent(energy, protein, carbs, fat) else Macros(energy, protein, carbs, fat))
+            render()
+            true
+        }
+    }
+}

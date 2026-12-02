@@ -1,0 +1,23 @@
+<resources>
+    <dimen name="space_xs">4dp</dimen>
+    <dimen name="space_s">12dp</dimen>
+    <dimen name="space_m">16dp</dimen>
+    <dimen name="space_l">24dp</dimen>
+    <dimen name="touch">48dp</dimen>
+    <dimen name="row">56dp</dimen>
+    <dimen name="corner">8dp</dimen>
+    <dimen name="ring">200dp</dimen>
+    <dimen name="ring_width">14dp</dimen>
+    <dimen name="bar">8dp</dimen>
+    <dimen name="donut">112dp</dimen>
+    <dimen name="donut_width">10dp</dimen>
+    <dimen name="mini_ring">72dp</dimen>
+    <dimen name="mini_ring_width">7dp</dimen>
+    <dimen name="chart">180dp</dimen>
+    <dimen name="photo">320dp</dimen>
+    <dimen name="chart_line">2dp</dimen>
+    <dimen name="chart_text">12sp</dimen>
+    <dimen name="tile_width">140dp</dimen>
+    <dimen name="tile_height">96dp</dimen>
+    <dimen name="tile_icon">32dp</dimen>
+</resources>
