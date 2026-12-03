@@ -7,8 +7,8 @@ android {
         applicationId = "local.caloriecounter"
         minSdk = 29
         targetSdk = 36
-        versionCode = 21
-        versionName = "0.21"
+        versionCode = 22
+        versionName = "0.22"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
