@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { daySettings, daySettingsFromJson, daySettingsToJson, dayTarget, daySteps } from "./days";
+import { countsTef, daySettings, daySettingsFromJson, daySettingsToJson, dayTarget, daySteps } from "./days";
 
 const base = { kcal: 2000, protein: 150, carbs: 200, fat: 66.7 };
 const adult = { sex: "MALE" as const, age: 30, heightCm: 180, weightKg: 90 };
@@ -16,6 +16,16 @@ describe("day settings", () => {
     expect(daySettingsFromJson(daySettingsToJson(off))).toEqual(off);
     const o: any = daySettingsToJson(off); delete o.countTef;
     expect(daySettingsFromJson(o).countTef).toBe(true);
+  });
+  test("sedentary days use BMR times the factor", () => {
+    const day = daySettings({ goal: base, deficit: 500, body: adult, weightKg: 80, sedentary: true });
+    // BMR 1780 × 0.2 = 356 on top of the added calories
+    expect(dayTarget(day, 520)!.goal.kcal).toBe(2156);
+    expect(countsTef(day)).toBe(false);
+    expect(daySteps(day, 2000)).toBe(0);
+    expect(daySteps(day, 5000)).toBeCloseTo(daySteps({ ...day, sedentary: false }, 3000));
+    const o: any = daySettingsToJson(day); delete o.sedentary;
+    expect(daySettingsFromJson(o).sedentary).toBe(false);
   });
   test("fixed targets ignore burn", () => {
     for (const d of [

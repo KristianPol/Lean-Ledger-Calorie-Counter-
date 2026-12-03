@@ -154,7 +154,7 @@ class QuizActivity : AppCompatActivity() {
                 "about ${weekly(abs(difference))} kg a week. Real change will vary.",
             plan.note,
             if (plan.aim != Aim.LOSE) null
-            else "Your daily target is the calories below. It goes higher when what you burn (BMR + TEF + exercise " +
+            else "Your daily target is the calories below. It goes higher when what you burn (BMR × 1.2 + exercise " +
                 "+ steps − ${chosenSize()!!.whole()} kcal, with limits) is above it. " +
                 "If you change them, your target stays fixed at your number.",
         ).joinToString("\n\n")

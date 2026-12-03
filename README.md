@@ -7,7 +7,7 @@ LeanLedger is a private calorie and macro tracker. It runs as a native Android a
 **Targets**
 - A short setup quiz estimates your calories and macros from your sex, age, height, weight, activity and goal (lose, maintain or gain), using the Mifflin-St Jeor equation.
 - You can edit the targets by hand, or set them as percentages or per weekday (Android).
-- When you choose weight loss, the daily target is the quiz's number for a typical day. It goes higher when what you burn (resting calories, digestion, exercise and steps) minus your chosen deficit is above it. The deficit is limited to a quarter of your burn, and the target never drops below a minimum.
+- When you choose weight loss, the daily target is the quiz's number for a typical day. It goes higher when what you burn (resting calories × 1.2 for digestion and daily movement, plus exercise and steps) minus your chosen deficit is above it. The deficit is limited to a quarter of your burn, and the target never drops below a minimum.
 - Under-18s and people with a BMI under 18.5 never get a calorie deficit.
 - Past days keep the settings they had, so changing a goal never rewrites history.
 

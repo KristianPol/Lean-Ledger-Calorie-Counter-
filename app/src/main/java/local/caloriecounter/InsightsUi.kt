@@ -93,8 +93,7 @@ fun MainActivity.estimateCard(box: LinearLayout) {
     val counted = compared.map { (day, _) ->
         val past = store.settingsFor(day).currentBody() ?: body
         val key = day.toString()
-        val digestion = if (settings.countTef) tef(total(store.entries(key))) else 0.0
-        past.bmr + digestion + store.exercises(key).sumOf { it.kcal } + store.stepCalories(key)
+        past.bmr * Activity.SEDENTARY.factor + store.exercises(key).sumOf { it.kcal } + store.settingsFor(day).copy(sedentary = true).stepCalories(store.steps(key))
     }.average()
     val current = settings.correction
     val next = nextCorrection(current, estimate.maintenance - counted)

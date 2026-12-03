@@ -4,11 +4,11 @@ import {
   CustomFood, Entry, Food, MEALS, carbsOf, carbsShown, Macros, SavedMeal, ZERO, NUTRIENTS, addDays, diaryText, entryToJson, fromPercent, makeEntry, mealsToCopy,
   newId, oneServing, parseAmount, parseDate, streak, tef, today, total, withGrams,
 } from "./model";
-import {
+import { ACTIVITY_FACTOR, BASELINE_STEPS,
   AGES, Activity, Aim, Body, CUSTOM_DEFICIT, CUSTOM_SURPLUS, DEFICITS, FAST_HOURS, HEIGHTS_CM, SURPLUSES, WEIGHTS_KG,
   allowedAim, bmi, canFast, plan,
 } from "./nutrition";
-import { usesBurn } from "./days";
+import { currentBody, dailyMovement, daySteps, usesBurn } from "./days";
 import { ringStops } from "./model";
 import { IdbBackend } from "./idb";
 import { Store } from "./store";
@@ -74,7 +74,10 @@ function entryFor(food: Food, grams: number, date: string, meal: string, id = ne
   });
 }
 
-function afterChange() { store.keepHistory(); render(); }
+function keepHistory() {
+  if (store.keepHistory()) toast("Your trend adjustment was removed, because the burn calculation changed.");
+}
+function afterChange() { keepHistory(); render(); }
 
 // ---------- shared pieces ----------
 
@@ -161,8 +164,8 @@ function homeView() {
       h("div", { class: "macros" }, macroBar("Protein", eaten.protein, g.protein, "var(--protein)"),
         macroBar(store.netCarbs ? "Net carbs" : "Carbs", carbsOf(store.entries(date), store.netCarbs), g.carbs, "var(--carbs)"), macroBar("Fat", eaten.fat, g.fat, "var(--fat)")),
       usesBurn(store.settingsFor(date)) && h("p", { class: "muted small" },
-        `Burned today (estimate): ${fmt(burn)} kcal on top of resting. ` +
-        (store.countTef ? `Digestion ${fmt(store.countedTef(date))}, ` : "") +
+        `Burned today (estimate), on top of BMR: ${fmt(burn + movement(date))} kcal. ` +
+        `Daily movement and digestion ${fmt(movement(date))}, ` +
         `exercise ${fmt(store.exercises(date).reduce((s, x) => s + x.kcal, 0))}, steps ${fmt(store.stepCalories(date))}.`),
       usesBurn(store.settingsFor(date)) && h("p", { class: "muted small" }, "The target goes higher on very active days."),
       target.atMinimum && h("p", { class: "muted small" }, "Target is held at a minimum level."),
@@ -174,6 +177,11 @@ function homeView() {
   if (ui.updateReady) out.splice(2, 0, updateBanner());
   out.push(waterCard(date), stepsCard(date), fastCard());
   return out;
+}
+
+function movement(date: string) {
+  const s = store.settingsFor(date), b = currentBody(s);
+  return b ? dailyMovement(s, b) : 0;
 }
 
 function updateBanner() {
@@ -243,7 +251,7 @@ function stepsCard(date: string) {
   const steps = store.steps(date);
   const box = inputEl({ inputmode: "numeric", value: steps ? String(steps) : "", placeholder: "Steps today", "aria-label": "Steps" });
   return h("div", { class: "card" }, h("h2", null, "Steps"),
-    h("p", { class: "muted small" }, "A web app cannot read Apple Health, so type your steps from your phone's Health app."),
+    h("p", { class: "muted small" }, "A web app cannot read Apple Health. Type your steps, or paste them from an iPhone Shortcut."),
     h("div", { class: "row" }, h("div", { class: "grow" }, box), h("button", {
       onClick: () => {
         const v = box instanceof HTMLInputElement && box.value.trim() === "" ? 0 : parseAmount(num(box));
@@ -251,7 +259,16 @@ function stepsCard(date: string) {
         store.setSteps(date, v); afterChange();
       },
     }, "Save")),
-    steps > 0 && h("p", { class: "muted small" }, `About ${fmt(store.stepCalories(date))} kcal burned (estimate).`));
+    h("button", { class: "block pad", onClick: async () => {
+      let text = "";
+      try { text = (await navigator.clipboard.readText()).trim(); } catch { return err("Pasting was not allowed."); }
+      const v = /^\d{1,6}$/.test(text) ? Number(text) : null;
+      if (v == null || v > 200_000) return err("The clipboard does not hold a step count. Run your Shortcut first.");
+      store.setSteps(date, v); toast(`Saved ${v} steps`); afterChange();
+    } }, "Paste steps"),
+    h("details", null, h("summary", { class: "muted small" }, "Set up the Shortcut"),
+      h("p", { class: "muted small" }, "In the Shortcuts app, make a shortcut with these actions: Find Health Samples (type Steps, start date is today); Calculate Statistics (Sum); Round Number; Copy to Clipboard. Run it, then tap Paste steps. Check the first result against the Health app.")),
+    steps > 0 && h("p", { class: "muted small" }, `About ${fmt(store.stepCalories(date))} kcal burned (estimate). The first ${BASELINE_STEPS} steps are part of daily movement.`));
 }
 
 /** Monday to Sunday of this week: a filled circle with a check for each day with food logged. */
@@ -507,6 +524,7 @@ function logView() {
         list.append(h("div", { class: "muted small pad" }, "Favourites"));
         favs.forEach(f => list.append(foodRow(foodFromEntry(f), f.grams!)));
       }
+      section(`Usual for ${ui.meal}`, history(entriesAll.filter(e => e.meal === ui.meal), e => e.name, e => e.id, true).slice(0, 3).map(foodFromEntry));
       section("My foods", mine);
       mealRows(meals);
       section("Recent", recent);
@@ -1004,7 +1022,7 @@ function estimateCard() {
   const counted = compared.map(([d]) => {
     const past = store.settingsFor(d); const b = past.body ? { ...past.body, weightKg: past.weightKg ?? past.body.weightKg } : body;
     const bm = 10 * b.weightKg + 6.25 * b.heightCm - 5 * b.age + (b.sex === "MALE" ? 5 : -161);
-    return bm + (settings.countTef ? tef(total(store.entries(d))) : 0) + store.exercises(d).reduce((s, x) => s + x.kcal, 0) + store.stepCalories(d);
+    return bm * ACTIVITY_FACTOR.SEDENTARY + store.exercises(d).reduce((s, x) => s + x.kcal, 0) + daySteps({ ...past, sedentary: true }, store.steps(d));
   }).reduce((a, b) => a + b, 0) / compared.length;
   const current = settings.correction;
   const next = nextCorrection(current, est.maintenance - counted);
@@ -1166,10 +1184,7 @@ function moreView() {
       h("button", { class: "grow", onClick: () => weekdayTargets() }, "By weekday")),
     t && h("p", { class: "muted small" }, "Editing the numbers makes the target a fixed number.")));
 
-  const tefBox = h("input", { type: "checkbox", checked: store.countTef, style: undefined, onChange: (e: Event) => { store.countTef = (e.target as HTMLInputElement).checked; afterChange(); } });
   out.push(h("div", { class: "card" }, h("h2", null, "Settings"),
-    h("label", { class: "row" }, tefBox, h("span", { class: "grow" }, "Count digestion (TEF) as burned calories")),
-    h("p", { class: "muted small" }, "Changing this affects today and later days only."),
     h("label", { class: "row" }, h("input", { type: "checkbox", checked: store.netCarbs, onChange: (e: Event) => {
       store.netCarbs = (e.target as HTMLInputElement).checked; afterChange(); } }), h("span", { class: "grow" }, "Show net carbs (carbs minus fibre)")),
     h("p", { class: "muted small" }, "Foods without a fibre value count all their carbs. Your carb target is not changed."),
@@ -1314,7 +1329,7 @@ function quiz() {
         h("p", { class: "small" }, `Estimated BMR: ${fmt(p.bmr)} kcal a day. Estimated maintenance: ${fmt(p.maintenanceKcal)} kcal a day (Mifflin-St Jeor equation).`),
         p.aim !== "MAINTAIN" && h("p", { class: "small" }, `Daily ${diff < 0 ? "deficit" : "surplus"}: ${fmt(Math.abs(diff))} kcal, about ${fmt1(Math.abs(diff) * 7 / 7700)} kg a week. Real change will vary.`),
         p.note && h("p", { class: "warn small" }, p.note),
-        p.aim === "LOSE" && h("p", { class: "muted small" }, `Your daily target is the calories below. It goes higher when what you burn (BMR + digestion + exercise + steps − ${fmt(sz!)} kcal, with limits) is above it. If you change them, your target stays fixed at your number.`)),
+        p.aim === "LOSE" && h("p", { class: "muted small" }, `Your daily target is the calories below. It goes higher when what you burn (BMR × 1.2 + exercise + steps − ${fmt(sz!)} kcal, with limits) is above it. If you change them, your target stays fixed at your number.`)),
         ...["Calories", "Protein (g)", "Carbs (g)", "Fat (g)"].flatMap((l, i) => field(l, goalIn[i])),
         h("button", { class: "primary block pad", onClick: () => {
           const v = goalIn.map(x => parseAmount(num(x)));
@@ -1354,7 +1369,7 @@ function render() {
 async function start() {
   backend = await new IdbBackend().open();
   store = await Store.open(backend);
-  store.keepHistory();
+  keepHistory();
   try { persisted = (await navigator.storage?.persist?.()) ?? null; } catch { persisted = null; }
   render();
   let seenDay = today();

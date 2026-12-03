@@ -1,6 +1,6 @@
 # Planned features
 
-Last updated: 2026-12-02. Current versions: Android 0.22 (released), web app 0.1.0. See `CLAUDE.md` for the rules every feature must keep.
+Last updated: 2026-12-03. Current versions: Android 0.23 (released), web app 0.1.0. See `CLAUDE.md` for the rules every feature must keep.
 
 Size: S is a few hours, M is a day or two, L is more.
 
@@ -10,7 +10,7 @@ Size: S is a few hours, M is a day or two, L is more.
 |---|---|---|---|
 | ~~Restyle the remaining screens in Material 3 Expressive~~ | Both | M | **Done in 0.21**, not seen on a device. Donut, quiz bar, chips, switches, text fields on Android; the whole web app. |
 | Test the web app on a real iPhone | Web | S | Install from Safari, offline start, backup and restore, update keeps data, camera scan. Required before friends rely on it. |
-| Run the Expressive Android build on a phone | Android | S | The emulator did not boot, so nothing has been seen on a screen. |
+| ~~Run the Expressive Android build on a phone~~ | Android | S | **Done.** User tested on a phone (before 0.24). |
 | Delete the old root `index.html` and untrack `local.properties` and the problems report | Repo | S | **Done locally, staged.** Needs a commit and push. |
 | Make the first release `v0.19` so the in-app update button has something to find | Android | S | Version bumped to 0.19. The release itself is not made: back up `~/.android/debug.keystore`, then run the `gh release create` step in `CLAUDE.md`. |
 
@@ -44,7 +44,7 @@ A web app cannot read Apple Health: Apple only offers HealthKit to native apps. 
 
 | Option | Size | Notes |
 |---|---|---|
-| iOS Shortcut that passes daily steps to the web app | S | **Recommended first.** A Shortcuts automation (for example daily at 21:00) sums the day's steps and opens the web app with the number. The app reads it on start, validates it (whole number, 0 to 200000), saves it as that day's `steps` and clears the URL. Pass it in the URL fragment (`#steps=8421`), never the query string, because a query string reaches GitHub's server logs and breaks "data stays on the phone". Each friend sets it up once (about 5 minutes). Needs a short setup guide in More. |
+| iOS Shortcut that passes daily steps to the web app | S | **Paste steps button done in 0.24** (a Shortcut copies the sum; a URL would open Safari, whose storage the installed app does not share). Original idea: a Shortcuts automation (for example daily at 21:00) sums the day's steps and opens the web app with the number. The app reads it on start, validates it (whole number, 0 to 200000), saves it as that day's `steps` and clears the URL. Pass it in the URL fragment (`#steps=8421`), never the query string, because a query string reaches GitHub's server logs and breaks "data stays on the phone". Each friend sets it up once (about 5 minutes). Needs a short setup guide in More. |
 | Import Apple Health's `export.zip` | M | Health app, Profile, Export All Health Data. Read steps, weight and workouts in the browser with nothing uploaded. Manual, and the XML can be hundreds of MB, so it needs streaming parsing. |
 | Native iOS app, or the web app wrapped with Capacitor and a HealthKit plugin | L | Full, continuous access. Needs a Mac with Xcode and a $99 a year Apple Developer account to share through TestFlight (a free account only allows 7-day installs on your own device). Only worth it if friends use the app continuously. |
 

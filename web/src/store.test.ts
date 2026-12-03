@@ -21,6 +21,17 @@ describe("store", () => {
     expect(s.targetFor(yesterday)!.goal.kcal).toBe(2000);
     expect(s.targetFor(today())!.goal.kcal).toBe(1500);
   });
+  test("an adjustment from the old formula is removed once", async () => {
+    const s = await Store.open(new MemoryBackend());
+    (s as any).set("correction", "150"); // as left by an older version: no day uses the new formula
+    s.goal = null;
+    expect(s.keepHistory()).toBe(true);
+    expect(s.correction).toBe(0);
+    s.goal = goal; s.body = body; s.keepHistory();
+    s.setCorrection(100);
+    expect(s.keepHistory()).toBe(false);
+    expect(s.correction).toBe(100);
+  });
   test("data reaches the backend and reloads", async () => {
     const b = new MemoryBackend();
     const s = await Store.open(b);

@@ -3,7 +3,7 @@ import {
   parseDate, savedMealFromJson, savedMealToJson, toggled, today, tef, total,
 } from "./model";
 import { Body, bodyFromJson, bodyToJson } from "./nutrition";
-import { DaySettings, dayTarget, daySettingsFromJson, daySettingsToJson, daySteps } from "./days";
+import { DaySettings, dayTarget, daySettingsFromJson, daySettingsToJson, daySteps, countsTef } from "./days";
 import { DayTarget } from "./nutrition";
 import { DayLog } from "./model";
 import { SavedFood, remember } from "./search";
@@ -174,7 +174,6 @@ export class Store {
   }
   get correctionDate(): string | null { return this.str("correctionDate"); }
   get countTef() { return (this.str("countTef") ?? "true") === "true"; }
-  set countTef(on: boolean) { this.freezePast(); this.set("countTef", String(on)); }
 
   // ---- Weight ----
   /** date and kg, newest first. One value per day. */
@@ -194,7 +193,7 @@ export class Store {
     const own = this.weekdayGoal(wd);
     return {
       goal: own ?? this.goal, deficit: own ? null : this.deficit, body: this.body, weightKg,
-      correction: this.correction, countTef: this.countTef, typical: true,
+      correction: this.correction, countTef: this.countTef, typical: true, sedentary: true,
     };
   }
 
@@ -228,8 +227,19 @@ export class Store {
     if (changed) this.writeObj("daySettings", saved);
   }
 
-  /** Keeps today's copy current. It stops changing once the day is over. */
-  keepHistory() {
+  /**
+   * An adjustment approved before daily burn became BMR × 1.2 would count movement twice. No saved day with
+   * the new formula means it is from before.
+   */
+  private dropOldCorrection(): boolean {
+    if (!this.correction || Object.values<any>(this.obj("daySettings")).some(d => d.sedentary)) return false;
+    this.set("correction", null); this.set("correctionDate", null);
+    return true;
+  }
+
+  /** Keeps today's copy current. It stops changing once the day is over. True when an old adjustment was removed. */
+  keepHistory(): boolean {
+    const dropped = this.dropOldCorrection();
     this.freezePast();
     const t = today();
     const saved = this.obj("daySettings");
@@ -238,9 +248,10 @@ export class Store {
       const json = daySettingsToJson(now);
       if (JSON.stringify(saved[t]) !== JSON.stringify(json)) { saved[t] = json; this.writeObj("daySettings", saved); }
     }
+    return dropped;
   }
 
-  countedTef(date: string) { return this.settingsFor(date).countTef ? tef(total(this.entries(date))) : 0; }
+  countedTef(date: string) { return countsTef(this.settingsFor(date)) ? tef(total(this.entries(date))) : 0; }
   stepCalories(date: string) { return daySteps(this.settingsFor(date), this.steps(date)); }
   /** Calories added by digestion, exercise and steps. */
   addedCalories(date: string) {

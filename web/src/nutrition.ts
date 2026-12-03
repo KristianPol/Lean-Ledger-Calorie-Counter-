@@ -24,6 +24,9 @@ export const DEFAULT_HEIGHT_CM = 170;
 export const stepKcal = (steps: number, weightKg: number, heightCm: number) =>
   0.5 * weightKg * steps * heightCm * 0.414 / 100_000;
 
+/** Steps a day already covered by the sedentary factor, so they earn no extra calories. */
+export const BASELINE_STEPS = 2000;
+
 export interface DayTarget { goal: Macros; deficit: number | null; atMinimum: boolean; typical?: boolean }
 
 /**

@@ -26,6 +26,16 @@ class DaysTest {
         assertEquals(1900.0, day.copy(correction = 100.0).target(520.0)!!.goal.kcal, 0.0)
     }
 
+    @Test fun sedentaryDaysUseBmrTimesFactor() {
+        val day = DaySettings(base, 500.0, adult, 80.0, sedentary = true)
+        // BMR 1780 × 0.2 = 356 on top of the added calories
+        assertEquals(2156.0, day.target(520.0)!!.goal.kcal, 0.0)
+        assertEquals(false, day.countsTef)
+        assertEquals(0.0, day.stepCalories(2000), 0.0)
+        assertEquals(day.copy(sedentary = false).stepCalories(3000), day.stepCalories(5000), 0.001)
+        assertEquals(false, DaySettings.fromJson(day.toJson().apply { remove("sedentary") }).sedentary)
+    }
+
     @Test fun tefSettingIsSavedWithTheDay() {
         val off = DaySettings(base, 500.0, adult, 80.0, countTef = false)
         assertEquals(off, DaySettings.fromJson(JSONObject(off.toJson().toString())))

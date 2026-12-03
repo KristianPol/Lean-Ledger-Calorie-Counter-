@@ -129,7 +129,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     fun render() {
-        store.keepHistory()
+        if (store.keepHistory()) toast("Your trend adjustment was removed, because the burn calculation changed.")
         page.removeAllViews()
         when (tabs.selectedItemId) {
             R.id.tab_diary -> diaryTab()
@@ -295,7 +295,10 @@ class MainActivity : AppCompatActivity() {
         box.addView(muted("Estimated calories burned"), spaced(bottom = R.dimen.space_xs))
         line("BMR", if (body == null) "Retake the quiz to see it" else "At rest, for a full day",
             body?.bmr?.whole() ?: "—")
-        line("TEF", if (settings.countTef) "Digesting the food logged" else "Shown only, not counted",
+        if (settings.sedentary && body != null) {
+            line("Daily movement", "Standing, fidgeting and digestion (BMR × 0.2)", settings.dailyMovement(body).whole())
+        }
+        line("TEF", if (settings.countsTef) "Digesting the food logged" else "Shown only, not counted",
             digestion.whole())
         line("Exercise", "What you logged", exercise.whole())
         line("Steps", "${store.steps(key)} steps", walked.whole())
@@ -304,8 +307,8 @@ class MainActivity : AppCompatActivity() {
         if (adjustment != 0.0) {
             line("Trend adjustment", "Approved from your weight trend", (if (adjustment > 0) "+" else "") + adjustment.whole())
         }
-        val burnedTotal = body.bmr + (if (settings.countTef) digestion else 0.0) + exercise + walked + adjustment
-        line("Total burned", "Other daily movement is not included", burnedTotal.whole())
+        val burnedTotal = body.bmr + settings.dailyMovement(body) + (if (settings.countsTef) digestion else 0.0) + exercise + walked + adjustment
+        line("Total burned", null, burnedTotal.whole())
         line("Food eaten", null, eaten.kcal.whole())
         val target = store.targetFor(day)
         target?.deficit?.let { planned ->
@@ -699,25 +702,11 @@ class MainActivity : AppCompatActivity() {
             box.addView(muted(g?.let(::describe) ?: "No targets yet."), spaced(top = R.dimen.space_xs))
             val chosen = store.deficit
             if (g != null) box.addView(muted(
-                if (chosen != null) "Calories change daily: BMR + ${if (store.countTef) "TEF + " else ""}exercise + steps − ${chosen.whole()}, " +
+                if (chosen != null) "Calories change daily: BMR × 1.2 + exercise + steps − ${chosen.whole()}, " +
                     "with limits. The numbers above set protein and the fat to carbs ratio. Editing targets makes them fixed."
                 else "Fixed target. Burned calories are added to it. For a target based on what you burn, " +
                     "retake the quiz and choose weight loss.",
             ), spaced(top = R.dimen.space_s))
-            box.addView(MaterialSwitch(this).apply {
-                text = "Count TEF as burned calories"
-                isChecked = store.countTef
-                minHeight = px(R.dimen.touch)
-                setOnCheckedChangeListener { _, on ->
-                    store.countTef = on
-                    // The trend adjustment was worked out with the old setting.
-                    val reset = store.correction != 0.0
-                    if (reset) store.setCorrection(0.0)
-                    render()
-                    if (reset) toast("The trend adjustment was removed, because it depended on this setting.")
-                }
-            }, spaced(top = R.dimen.space_s))
-            box.addView(muted("Off: TEF is still shown, but does not change your target from today."), spaced())
             box.addView(button(if (g == null) "Take the quiz" else "Retake the quiz") { startQuiz() },
                 spaced(top = R.dimen.space_m))
             box.addView(outlined("Edit targets") {

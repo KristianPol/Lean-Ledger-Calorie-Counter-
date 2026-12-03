@@ -223,16 +223,11 @@ class Store(context: Context) {
     }
 
     // Stored as text, because backups hold only text and whole numbers.
-    var countTef: Boolean
-        get() = prefs.getString("countTef", "true") == "true"
-        set(on) {
-            freezePast()
-            prefs.edit().putString("countTef", "$on").apply()
-        }
+    val countTef get() = prefs.getString("countTef", "true") == "true"
 
     /** The digestion calories that count on a day: zero when that day's setting leaves TEF out. */
     fun countedTef(date: String) =
-        if (settingsFor(LocalDate.parse(date)).countTef) tef(total(entries(date))) else 0.0
+        if (settingsFor(LocalDate.parse(date)).countsTef) tef(total(entries(date))) else 0.0
 
     // ---- Display and meal goals ----
 
@@ -267,7 +262,7 @@ class Store(context: Context) {
     /** What applies right now to a day of this weekday. A weekday target is always fixed. */
     private fun liveSettings(date: LocalDate, weightKg: Double? = weights().firstOrNull()?.second): DaySettings {
         val own = weekdayGoal(date.dayOfWeek.value)
-        return DaySettings(own ?: goal, if (own == null) deficit else null, body, weightKg, correction, countTef, typical = true)
+        return DaySettings(own ?: goal, if (own == null) deficit else null, body, weightKg, correction, countTef, typical = true, sedentary = true)
     }
 
     /** Past days use their saved copy. Today and later follow the current settings. */
@@ -301,8 +296,21 @@ class Store(context: Context) {
         if (changed) writeObject("daySettings", saved)
     }
 
-    /** Keeps today's copy current. It stops changing once the day is over. */
-    fun keepHistory() {
+    /**
+     * An adjustment approved before daily burn became BMR × 1.2 would count movement twice. No saved day with
+     * the new formula means it is from before. Returns true when one was removed.
+     */
+    private fun dropOldCorrection(): Boolean {
+        if (correction == 0.0) return false
+        val saved = readObject("daySettings")
+        if (saved.keys().asSequence().any { saved.getJSONObject(it).optBoolean("sedentary") }) return false
+        prefs.edit().remove("correction").remove("correctionDate").apply()
+        return true
+    }
+
+    /** Keeps today's copy current. It stops changing once the day is over. True when an old adjustment was removed. */
+    fun keepHistory(): Boolean {
+        val dropped = dropOldCorrection()
         freezePast()
         val today = LocalDate.now()
         val saved = readObject("daySettings")
@@ -310,6 +318,7 @@ class Store(context: Context) {
         if (now.has("goal") && saved.optJSONObject("$today")?.toString() != now.toString()) {
             writeObject("daySettings", saved.put("$today", now))
         }
+        return dropped
     }
 
     fun stepCalories(date: String) = settingsFor(LocalDate.parse(date)).stepCalories(steps(date))

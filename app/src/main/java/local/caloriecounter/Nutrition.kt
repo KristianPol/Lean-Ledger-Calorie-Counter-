@@ -32,6 +32,9 @@ const val DEFAULT_HEIGHT_CM = 170.0
  */
 fun stepKcal(steps: Long, weightKg: Double, heightCm: Double) = 0.5 * weightKg * steps * heightCm * 0.414 / 100_000
 
+/** Steps a day already covered by the sedentary factor, so they earn no extra calories. */
+const val BASELINE_STEPS = 2000L
+
 /** A day's target. deficit is set when it was calculated from what was burned, and null for a fixed target. */
 data class DayTarget(val goal: Macros, val deficit: Double? = null, val atMinimum: Boolean = false, val typical: Boolean = false)
 
