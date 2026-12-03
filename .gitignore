@@ -37,3 +37,7 @@ google-services.json
 # The downloadable Android app served by the web site
 !web/public/LeanLedger.apk
 app/src/main/assets/
+
+# Local Claude notes
+CLAUDE.md
+.claude/
