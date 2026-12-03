@@ -38,11 +38,20 @@ Size: S is a few hours, M is a day or two, L is more.
 ## Legal (done 2026-12-02)
 Privacy policy, terms and health disclaimer, third-party notices and security contact exist and are shown in both apps. Still open for the user: have a lawyer check them, confirm the minimum age, check that the name LeanLedger is free, and review the LICENSE choice (MIT now).
 
+## Apple Health on iPhone (future)
+
+A web app cannot read Apple Health: Apple only offers HealthKit to native apps. Options, cheapest first:
+
+| Option | Size | Notes |
+|---|---|---|
+| iOS Shortcut that passes daily steps to the web app | S | **Recommended first.** A Shortcuts automation (for example daily at 21:00) sums the day's steps and opens the web app with the number. The app reads it on start, validates it (whole number, 0 to 200000), saves it as that day's `steps` and clears the URL. Pass it in the URL fragment (`#steps=8421`), never the query string, because a query string reaches GitHub's server logs and breaks "data stays on the phone". Each friend sets it up once (about 5 minutes). Needs a short setup guide in More. |
+| Import Apple Health's `export.zip` | M | Health app, Profile, Export All Health Data. Read steps, weight and workouts in the browser with nothing uploaded. Manual, and the XML can be hundreds of MB, so it needs streaming parsing. |
+| Native iOS app, or the web app wrapped with Capacitor and a HealthKit plugin | L | Full, continuous access. Needs a Mac with Xcode and a $99 a year Apple Developer account to share through TestFlight (a free account only allows 7-day installs on your own device). Only worth it if friends use the app continuously. |
+
 ## 4. Ideas, not recommended yet
 
 - **Sync between devices or accounts:** needs a server and breaks "data stays on the phone". Backup and restore covers moving data.
 - **Voice logging, photo meal scan, AI coach:** Premium features in the original app, need an outside service and cost money.
-- **Apple Health on iPhone:** not possible from a web app.
 
 ## Not done yet from the list above
 The meal planner and grocery list. Everything marked done is untested on real devices.

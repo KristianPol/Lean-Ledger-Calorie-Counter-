@@ -33,7 +33,7 @@ const val DEFAULT_HEIGHT_CM = 170.0
 fun stepKcal(steps: Long, weightKg: Double, heightCm: Double) = 0.5 * weightKg * steps * heightCm * 0.414 / 100_000
 
 /** A day's target. deficit is set when it was calculated from what was burned, and null for a fixed target. */
-data class DayTarget(val goal: Macros, val deficit: Double? = null, val atMinimum: Boolean = false)
+data class DayTarget(val goal: Macros, val deficit: Double? = null, val atMinimum: Boolean = false, val typical: Boolean = false)
 
 /**
  * BMR plus the calories added by digestion, exercise and steps, minus the deficit. The deficit is at most a quarter

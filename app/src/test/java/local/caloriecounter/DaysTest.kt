@@ -12,6 +12,11 @@ class DaysTest {
     @Test fun savedCopyKeepsItsOwnWeightAndSettings() {
         // weight 80 gives BMR 1780; plus 520 added, minus 500
         val day = DaySettings(base, 500.0, adult, 80.0)
+        // The usual day is a lower bound; a very active day goes above it, and old saved days ignore it.
+        val usual = day.copy(typical = true)
+        assertEquals(base.kcal, usual.target(0.0)!!.goal.kcal, 0.0)
+        assertEquals(day.target(2000.0)!!.goal.kcal, usual.target(2000.0)!!.goal.kcal, 0.0)
+        assertEquals(false, DaySettings.fromJson(day.toJson().apply { remove("typical") }).typical)
         assertEquals(day, DaySettings.fromJson(JSONObject(day.toJson().toString())))
         assertEquals(1800.0, day.target(520.0)!!.goal.kcal, 0.0)
         assertEquals(1900.0, day.copy(correction = 100.0).target(520.0)!!.goal.kcal, 0.0)

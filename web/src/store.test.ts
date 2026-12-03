@@ -1,4 +1,5 @@
-import { describe, expect, test } from "vitest";
+import { daySettings, daySettingsFromJson, dayTarget } from "./days";
+import { it, describe, expect, test } from "vitest";
 import { MemoryBackend, Store } from "./store";
 import { readBackup, writeBackup } from "./backup";
 import { addDays, carbsOf, carbsShown, makeEntry, today } from "./model";
@@ -164,4 +165,14 @@ test("carbs minus fibre never goes below zero", () => {
   const e = makeEntry({ id: 1, date: "2026-12-01", meal: "Lunch", name: "x", macros: { kcal: 0, protein: 0, carbs: 50, fat: 0 }, extra: { fiber: 7 } });
   expect(carbsShown(e, true)).toBe(43); expect(carbsShown({ ...e, extra: { fiber: 80 } }, true)).toBe(0);
   expect(carbsShown({ ...e, extra: {} }, true)).toBe(50); expect(carbsOf([e, e], false)).toBe(100);
+});
+
+describe("usual day target", () => {
+  const base = { kcal: 2000, protein: 120, carbs: 230, fat: 65 };
+  const d = daySettings({ goal: base, deficit: 500, body: { sex: "MALE", age: 30, heightCm: 180, weightKg: 80 }, weightKg: 80 });
+  it("is a lower bound, passed on active days, absent on old days", () => {
+    expect(dayTarget({ ...d, typical: true }, 0)!.goal.kcal).toBe(2000);
+    expect(dayTarget({ ...d, typical: true }, 2000)!.goal.kcal).toBe(dayTarget(d, 2000)!.goal.kcal);
+    expect(daySettingsFromJson({ goal: base }).typical).toBe(false);
+  });
 });

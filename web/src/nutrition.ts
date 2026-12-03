@@ -24,7 +24,7 @@ export const DEFAULT_HEIGHT_CM = 170;
 export const stepKcal = (steps: number, weightKg: number, heightCm: number) =>
   0.5 * weightKg * steps * heightCm * 0.414 / 100_000;
 
-export interface DayTarget { goal: Macros; deficit: number | null; atMinimum: boolean }
+export interface DayTarget { goal: Macros; deficit: number | null; atMinimum: boolean; typical?: boolean }
 
 /**
  * BMR plus calories added by digestion, exercise and steps, minus the deficit. The deficit is at most a quarter of

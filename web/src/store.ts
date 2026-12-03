@@ -188,7 +188,7 @@ export class Store {
     const own = this.weekdayGoal(wd);
     return {
       goal: own ?? this.goal, deficit: own ? null : this.deficit, body: this.body, weightKg,
-      correction: this.correction, countTef: this.countTef,
+      correction: this.correction, countTef: this.countTef, typical: true,
     };
   }
 

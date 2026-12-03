@@ -1,5 +1,5 @@
 import { Macros } from "./model";
-import { Aim, Body, DayTarget, DEFAULT_HEIGHT_CM, allowedAim, bodyFromJson, bodyToJson, burnTarget, stepKcal } from "./nutrition";
+import { Aim, Body, DayTarget, DEFAULT_HEIGHT_CM, allowedAim, bmr, bodyFromJson, bodyToJson, burnTarget, stepKcal } from "./nutrition";
 
 /**
  * The settings that decide a day's target. A copy is saved for each day, so changing the settings or the weight
@@ -8,10 +8,12 @@ import { Aim, Body, DayTarget, DEFAULT_HEIGHT_CM, allowedAim, bodyFromJson, body
 export interface DaySettings {
   goal: Macros | null; deficit: number | null; body: Body | null; weightKg: number | null;
   correction: number; countTef: boolean;
+  /** The target never goes below the fixed number in goal, the quiz's typical day. False on days saved before. */
+  typical: boolean;
 }
 
 export const daySettings = (p: Partial<DaySettings> & Pick<DaySettings, "goal" | "deficit" | "body" | "weightKg">): DaySettings =>
-  ({ correction: 0, countTef: true, ...p });
+  ({ correction: 0, countTef: true, typical: false, ...p });
 
 export const currentBody = (d: DaySettings): Body | null =>
   d.body ? { ...d.body, weightKg: d.weightKg ?? d.body.weightKg } : null;
@@ -30,13 +32,22 @@ export function usesBurn(d: DaySettings): boolean {
 /** added is the calories from digestion, exercise and steps. */
 export function dayTarget(d: DaySettings, added: number): DayTarget | null {
   if (!d.goal) return null;
-  return usesBurn(d)
-    ? burnTarget(d.goal, currentBody(d)!, d.deficit!, added + d.correction)
-    : { goal: d.goal, deficit: null, atMinimum: false };
+  if (!usesBurn(d)) return { goal: d.goal, deficit: null, atMinimum: false };
+  const base = d.goal, body = currentBody(d)!;
+  const burnedT = burnTarget(base, body, d.deficit!, added + d.correction);
+  const usual = base.kcal + d.correction;
+  if (!d.typical || burnedT.goal.kcal >= usual) return burnedT;
+  const kcal = Math.round(usual);
+  const protein = Math.min(base.protein, kcal * 0.4 / 4);
+  const scale = (kcal - protein * 4) / (base.fat * 9 + base.carbs * 4 || 1);
+  return {
+    goal: { kcal, protein, carbs: base.carbs * scale, fat: base.fat * scale },
+    deficit: bmr(body) + added + d.correction - kcal, atMinimum: false, typical: true,
+  };
 }
 
 export const daySettingsToJson = (d: DaySettings) => {
-  const o: Record<string, unknown> = { correction: d.correction, countTef: d.countTef };
+  const o: Record<string, unknown> = { correction: d.correction, countTef: d.countTef, typical: d.typical };
   if (d.goal) o.goal = d.goal;
   if (d.deficit != null) o.deficit = d.deficit;
   if (d.body) o.body = bodyToJson(d.body);
@@ -52,4 +63,5 @@ export const daySettingsFromJson = (o: any): DaySettings => ({
   correction: o.correction ?? 0,
   // Days saved before this setting existed counted TEF.
   countTef: o.countTef ?? true,
+  typical: o.typical ?? false,
 });

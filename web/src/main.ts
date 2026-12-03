@@ -129,6 +129,7 @@ function homeView() {
         `Burned today (estimate): ${fmt(burn)} kcal on top of resting. ` +
         (store.countTef ? `Digestion ${fmt(store.countedTef(date))}, ` : "") +
         `exercise ${fmt(store.exercises(date).reduce((s, x) => s + x.kcal, 0))}, steps ${fmt(store.stepCalories(date))}.`),
+      usesBurn(store.settingsFor(date)) && h("p", { class: "muted small" }, "The target goes higher on very active days."),
       target.atMinimum && h("p", { class: "muted small" }, "Target is held at a minimum level.")));
   }
 
@@ -1196,7 +1197,7 @@ function quiz() {
         h("p", { class: "small" }, `Estimated BMR: ${fmt(p.bmr)} kcal a day. Estimated maintenance: ${fmt(p.maintenanceKcal)} kcal a day (Mifflin-St Jeor equation).`),
         p.aim !== "MAINTAIN" && h("p", { class: "small" }, `Daily ${diff < 0 ? "deficit" : "surplus"}: ${fmt(Math.abs(diff))} kcal, about ${fmt1(Math.abs(diff) * 7 / 7700)} kg a week. Real change will vary.`),
         p.note && h("p", { class: "warn small" }, p.note),
-        p.aim === "LOSE" && h("p", { class: "muted small" }, `Your target changes each day: BMR + digestion + exercise + steps − ${fmt(sz!)} kcal, with limits. These numbers are a typical-day estimate for splitting macros. If you change them, your target stays fixed at your number.`)),
+        p.aim === "LOSE" && h("p", { class: "muted small" }, `Your daily target is the calories below. It goes higher when what you burn (BMR + digestion + exercise + steps − ${fmt(sz!)} kcal, with limits) is above it. If you change them, your target stays fixed at your number.`)),
         ...["Calories", "Protein (g)", "Carbs (g)", "Fat (g)"].flatMap((l, i) => field(l, goalIn[i])),
         h("button", { class: "primary block pad", onClick: () => {
           const v = goalIn.map(x => parseAmount(num(x)));
@@ -1228,7 +1229,7 @@ function render() {
     : ui.tab === "progress" ? progressView() : moreView();
   const bar = h("nav", { class: "tabs", "aria-label": "Main" }, ...TABS.map(([id, label]) => h("button", {
     class: [ui.tab === id ? "on" : "", id === "log" ? "log" : ""].join(" "), "aria-current": ui.tab === id ? "page" : undefined,
-    onClick: () => { ui.tab = id; if (id === "log") ui.date = ui.date; render(); window.scrollTo(0, 0); },
+    onClick: () => { if (!(id === "log" && ui.tab === "diary")) ui.date = today(); ui.tab = id; render(); window.scrollTo(0, 0); },
   }, id === "log" ? h("span", null, "+ Log") : label)));
   root().replaceChildren(...view, bar);
 }
@@ -1239,8 +1240,11 @@ async function start() {
   store.keepHistory();
   try { persisted = (await navigator.storage?.persist?.()) ?? null; } catch { persisted = null; }
   render();
-  setInterval(() => { if (ui.tab === "home" && !document.querySelector(".scrim")) render(); }, 60_000);
-  document.addEventListener("visibilitychange", () => { if (!document.hidden && !document.querySelector(".scrim")) { if (ui.date < today() && ui.tab === "home") ui.date = today(); render(); } });
+  let seenDay = today();
+  // After midnight, leave an old diary day behind.
+  const newDay = () => { if (seenDay !== today()) ui.date = seenDay = today(); };
+  setInterval(() => { if (!document.querySelector(".scrim") && (ui.tab === "home" || seenDay !== today())) { newDay(); render(); } }, 60_000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && !document.querySelector(".scrim")) { newDay(); render(); } });
   if ("serviceWorker" in navigator && import.meta.env.PROD) {
     const reg = await navigator.serviceWorker.register("./sw.js");
     const offer = (w: ServiceWorker) => { ui.updateReady = () => { w.postMessage("skip"); }; if (ui.tab === "more") render(); toast("A new version is ready. Open More to update."); };

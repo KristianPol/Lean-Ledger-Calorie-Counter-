@@ -41,6 +41,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var page: LinearLayout
     private lateinit var tabs: BottomNavigationView
     private var date: LocalDate = LocalDate.now()
+    /** The day the app was last seen on, to leave an old diary day behind after midnight. */
+    private var seenDay: LocalDate = LocalDate.now()
 
     /** Day waiting for the photo picker to return. Saved in case Android recreates the activity. */
     private var photoDay: String? = null
@@ -72,6 +74,7 @@ class MainActivity : AppCompatActivity() {
         store = Store(this)
         Reminders.schedule(this)
         state?.getString("date")?.let { date = LocalDate.parse(it) }
+        state?.getString("seenDay")?.let { seenDay = LocalDate.parse(it) }
         photoDay = state?.getString("photoDay")
         setContentView(R.layout.activity_main)
         findViewById<View>(R.id.root).padForSystemBars()
@@ -85,6 +88,8 @@ class MainActivity : AppCompatActivity() {
                 addMenu(diaryTarget(day.toString(), mealForNow()))
                 false
             } else {
+                // Coming from another tab, the diary starts on today.
+                if (it.itemId == R.id.tab_diary && tabs.selectedItemId != R.id.tab_diary) date = LocalDate.now()
                 page.post { render(); findViewById<ScrollView>(R.id.scroll).scrollTo(0, 0) }
                 true
             }
@@ -95,6 +100,10 @@ class MainActivity : AppCompatActivity() {
     // Also picks up goals saved by the quiz.
     override fun onResume() {
         super.onResume()
+        if (seenDay != LocalDate.now()) {
+            seenDay = LocalDate.now()
+            date = seenDay
+        }
         render()
         syncSteps()
     }
@@ -102,6 +111,7 @@ class MainActivity : AppCompatActivity() {
     override fun onSaveInstanceState(out: Bundle) {
         super.onSaveInstanceState(out)
         out.putString("date", date.toString())
+        out.putString("seenDay", seenDay.toString())
         out.putString("photoDay", photoDay)
         out.putInt("tab", tabs.selectedItemId)
     }
@@ -154,7 +164,7 @@ class MainActivity : AppCompatActivity() {
 
         card(page) { box ->
             box.addView(heading("Calories"))
-            box.addView(muted(if (calculated) "Today's target − food" else "Goal − food + burned"))
+            box.addView(muted(if (calculated) "Today's target − food. The target goes higher on very active days." else "Goal − food + burned"))
             if (goal == null) {
                 box.addView(text("${eaten.kcal.whole()} kcal eaten"), spaced(top = R.dimen.space_m))
                 box.addView(button("Set your targets") { startQuiz() }, spaced(top = R.dimen.space_s))
@@ -246,7 +256,7 @@ class MainActivity : AppCompatActivity() {
         target?.deficit?.let { planned ->
             line(
                 "Calorie target",
-                if (target.atMinimum) "Held at the minimum" else "Total burned − ${planned.whole()}",
+                if (target.typical) "Your usual day, from the quiz" else if (target.atMinimum) "Held at the minimum" else "Total burned − ${planned.whole()}",
                 target.goal.kcal.whole(),
             )
         }

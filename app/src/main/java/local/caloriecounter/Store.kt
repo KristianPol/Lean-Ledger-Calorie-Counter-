@@ -267,7 +267,7 @@ class Store(context: Context) {
     /** What applies right now to a day of this weekday. A weekday target is always fixed. */
     private fun liveSettings(date: LocalDate, weightKg: Double? = weights().firstOrNull()?.second): DaySettings {
         val own = weekdayGoal(date.dayOfWeek.value)
-        return DaySettings(own ?: goal, if (own == null) deficit else null, body, weightKg, correction, countTef)
+        return DaySettings(own ?: goal, if (own == null) deficit else null, body, weightKg, correction, countTef, typical = true)
     }
 
     /** Past days use their saved copy. Today and later follow the current settings. */
