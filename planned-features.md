@@ -1,6 +1,6 @@
 # Planned features
 
-Last updated: 2026-12-02. Current versions: Android 0.21 (0.20 is the last release), web app 0.1.0. See `CLAUDE.md` for the rules every feature must keep.
+Last updated: 2026-12-02. Current versions: Android 0.22 (released), web app 0.1.0. See `CLAUDE.md` for the rules every feature must keep.
 
 Size: S is a few hours, M is a day or two, L is more.
 

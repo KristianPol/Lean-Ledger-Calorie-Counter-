@@ -26,4 +26,6 @@
     <dimen name="tile_width">140dp</dimen>
     <dimen name="tile_height">96dp</dimen>
     <dimen name="tile_icon">32dp</dimen>
+    <dimen name="week_circle">32dp</dimen>
+    <dimen name="week_stroke">2dp</dimen>
 </resources>

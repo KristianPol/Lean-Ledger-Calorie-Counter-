@@ -1,17 +1,62 @@
 package local.caloriecounter
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.FileProvider
+import com.google.android.material.materialswitch.MaterialSwitch
 import java.io.File
+import java.time.LocalDate
 
 private fun MainActivity.installedVersion() =
     packageManager.getPackageInfo(packageName, 0).versionName.orEmpty()
 
 private fun MainActivity.installedCode() = packageManager.getPackageInfo(packageName, 0).longVersionCode
+
+// Device-only settings, kept apart from the data so that backups never carry them.
+private fun MainActivity.updatePrefs() = getSharedPreferences("update", Context.MODE_PRIVATE)
+
+/** The newer release found by the last check, or null. */
+private fun MainActivity.foundRelease(): Release? {
+    val p = updatePrefs()
+    val tag = p.getString("tag", null) ?: return null
+    if (!p.getBoolean("auto", true) || !isNewer(tag, installedVersion())) return null
+    return Release(tag, p.getString("url", null) ?: return null, p.getLong("size", 0))
+}
+
+private var checking = false
+
+/** Asks GitHub for a newer release, at most once a day, unless switched off. [found] runs when there is one. */
+fun MainActivity.autoCheckForUpdate(found: () -> Unit) {
+    val p = updatePrefs()
+    val today = LocalDate.now().toString()
+    if (checking || !p.getBoolean("auto", true) || p.getString("checked", null) == today) return
+    checking = true
+    background({ latestRelease() }) { result ->
+        checking = false
+        result.onSuccess { release ->
+            p.edit().putString("checked", today).putString("tag", release?.tag)
+                .putString("url", release?.url).putLong("size", release?.size ?: 0).apply()
+            if (foundRelease() != null) found()
+        }
+    }
+}
+
+/** A card for Home when an update is waiting. Null when there is none. */
+fun MainActivity.updateBanner(): ((LinearLayout) -> Unit)? {
+    val release = foundRelease() ?: return null
+    return { box ->
+        box.addView(heading("Update available"))
+        val status = muted("Version ${release.tag.removePrefix("v")} is ready to download.")
+        box.addView(status, spaced(top = R.dimen.space_xs))
+        val actions = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(actions, spaced(top = R.dimen.space_s))
+        actions.addView(button("Download and install") { install(release, status, actions) })
+    }
+}
 
 fun MainActivity.updateCard(box: LinearLayout) {
     box.addView(heading("App updates"))
@@ -40,6 +85,11 @@ fun MainActivity.updateCard(box: LinearLayout) {
         }
     }
     actions.addView(button("Check for updates") { check() })
+    box.addView(MaterialSwitch(this).apply {
+        text = "Check automatically once a day"
+        isChecked = updatePrefs().getBoolean("auto", true)
+        setOnCheckedChangeListener { _, on -> updatePrefs().edit().putBoolean("auto", on).apply() }
+    }, spaced(top = R.dimen.space_s))
 }
 
 private fun MainActivity.install(release: Release, status: TextView, actions: LinearLayout) {

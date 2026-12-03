@@ -1,5 +1,6 @@
 package local.caloriecounter
 
+import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
 import android.widget.Chronometer
@@ -17,43 +18,75 @@ import com.google.android.material.R as MaterialR
 
 private const val MAX_WATER_ML = 10_000
 
+// How the water card looks. A device-only choice, so it stays out of backups.
+private fun MainActivity.waterPrefs() = getSharedPreferences("look", Context.MODE_PRIVATE)
+
+private val WATER_STYLES = listOf("pool" to "Pool", "glasses" to "Glasses", "bar" to "Bar")
+
 fun MainActivity.waterCard(box: LinearLayout, day: String) {
     val drunk = store.water(day)
     val goal = store.waterGoal
+    val style = waterPrefs().getString("waterStyle", "pool")
+    val cup = waterPrefs().getInt("waterCup", 250)
     box.addView(heading("Water"))
-    box.addView(text("$drunk of $goal ml"), spaced(top = R.dimen.space_xs))
-    box.addView(LinearProgressIndicator(this).apply {
-        max = goal
-        progress = drunk.coerceAtMost(goal)
-        trackColor = getColor(R.color.track)
-        // Material 3 Expressive wavy progress.
-        waveAmplitude = px(R.dimen.bar_wave)
-        setWavelength(px(R.dimen.bar_wavelength))
-        trackThickness = px(R.dimen.bar)
-    }, spaced(top = R.dimen.space_s))
-    fun add(ml: Int) = outlined("+$ml ml") {
-        store.setWater(day, (store.water(day) + ml).coerceAtMost(MAX_WATER_ML))
+    box.addView(text("$drunk of $goal ml" + if (drunk >= goal) " · goal reached" else ""), spaced(top = R.dimen.space_xs))
+    box.addView(
+        if (style == "bar") LinearProgressIndicator(this).apply {
+            max = goal
+            progress = drunk.coerceAtMost(goal)
+            trackColor = getColor(R.color.track)
+            // Material 3 Expressive wavy progress.
+            waveAmplitude = px(R.dimen.bar_wave)
+            setWavelength(px(R.dimen.bar_wavelength))
+            trackThickness = px(R.dimen.bar)
+        } else WaterView(this, drunk, goal, cup, pool = style == "pool"),
+        spaced(top = R.dimen.space_s),
+    )
+    fun change(ml: Int) {
+        store.setWater(day, (store.water(day) + ml).coerceIn(0, MAX_WATER_ML))
         render()
     }
     fun gap() = weighted().apply { marginEnd = px(R.dimen.space_s) }
-    box.addView(hrow(add(250) to gap(), add(500) to weighted()), spaced(top = R.dimen.space_s))
-    box.addView(link("Edit amount or goal") {
-        val total = number("Water on this day (ml)", drunk.toDouble())
-        val target = number("Daily goal (ml)", goal.toDouble())
-        form("Water", listOf(total.layout, target.layout), "Save") {
-            val ml = total.amount()
-            val newGoal = target.amount(positive = true)
-            if (newGoal != null && newGoal !in 500.0..5000.0) target.edit.error = "Enter 500 to 5000"
-            if (ml != null && ml > MAX_WATER_ML) total.edit.error = "Enter at most $MAX_WATER_ML"
-            val ok = ml != null && ml <= MAX_WATER_ML && newGoal != null && newGoal in 500.0..5000.0
-            if (ok) {
-                store.setWater(day, ml!!.toInt())
-                store.waterGoal = newGoal!!.toInt()
-                render()
-            }
+    box.addView(hrow(
+        outlined("−$cup ml") { change(-cup) } to gap(),
+        button("+$cup ml") { change(cup) } to weighted(),
+    ), spaced(top = R.dimen.space_s))
+    box.addView(outlined("Add another amount") {
+        val amount = number("Amount (ml)", null)
+        form("Add water", listOf(amount.layout), "Add") {
+            val ml = amount.amount(positive = true)
+            if (ml != null && ml > 5000) amount.edit.error = "Enter at most 5000"
+            val ok = ml != null && ml <= 5000
+            if (ok) change(ml!!.toInt())
             ok
         }
-    }, spaced())
+    }, spaced(top = R.dimen.space_s))
+    box.addView(link("Customize water") { customizeWater(day) }, spaced())
+}
+
+private fun MainActivity.customizeWater(day: String) {
+    var style = WATER_STYLES.indexOfFirst { it.first == waterPrefs().getString("waterStyle", "pool") }.coerceAtLeast(0)
+    val styles = chips(WATER_STYLES.map { it.second }, style) { style = it }
+    val cup = number("Glass size (ml)", waterPrefs().getInt("waterCup", 250).toDouble())
+    val goal = number("Daily goal (ml)", store.waterGoal.toDouble())
+    val total = number("Water on this day (ml)", store.water(day).toDouble())
+    form("Water", listOf(styles, cup.layout, goal.layout, total.layout), "Save") {
+        val size = cup.amount(positive = true)
+        val target = goal.amount(positive = true)
+        val ml = total.amount()
+        if (size != null && size !in 50.0..1000.0) cup.edit.error = "Enter 50 to 1000"
+        if (target != null && target !in 500.0..5000.0) goal.edit.error = "Enter 500 to 5000"
+        if (ml != null && ml > MAX_WATER_ML) total.edit.error = "Enter at most $MAX_WATER_ML"
+        val ok = size != null && size in 50.0..1000.0 && target != null && target in 500.0..5000.0 &&
+            ml != null && ml <= MAX_WATER_ML
+        if (ok) {
+            waterPrefs().edit().putString("waterStyle", WATER_STYLES[style].first).putInt("waterCup", size!!.toInt()).apply()
+            store.waterGoal = target!!.toInt()
+            store.setWater(day, ml!!.toInt())
+            render()
+        }
+        ok
+    }
 }
 
 fun MainActivity.fastingCard(box: LinearLayout, startQuiz: () -> Unit) {

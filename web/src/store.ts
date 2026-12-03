@@ -109,6 +109,12 @@ export class Store {
   delete(id: number) { this.writeList("entries", this.allEntries().filter(e => e.id !== id).map(entryToJson)); }
   loggedDates() { return new Set(this.allEntries().map(e => e.date)); }
 
+  // ---- Water card look (device-only) ----
+  get waterStyle() { return this.str("_waterStyle") ?? "pool"; }
+  set waterStyle(s: string) { this.set("_waterStyle", s); }
+  get waterCup() { return Number(this.str("_waterCup")) || 250; }
+  set waterCup(ml: number) { this.set("_waterCup", String(ml)); }
+
   // ---- Display and meal goals ----
   get netCarbs() { return (this.str("netCarbs") ?? "false") === "true"; }
   set netCarbs(on: boolean) { this.set("netCarbs", String(on)); }

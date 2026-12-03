@@ -1,5 +1,6 @@
 package local.caloriecounter
 
+import android.widget.Button
 import android.text.InputType
 import java.time.LocalDate
 import android.view.View
@@ -707,7 +708,11 @@ fun MainActivity.nutritionFacts(box: LinearLayout, m: Macros, extra: Extras, par
     line("Total carbohydrate", "${m.carbs.show()} g")
     group("fiber", "sugars", "added-sugars")
     line("Protein", "${m.protein.show()} g")
-    group("vitamin-a", "vitamin-c", "calcium", "iron")
+    box.addView(text("Vitamins", MaterialR.attr.textAppearanceTitleSmall), spaced(top = R.dimen.space_m))
+    group("vitamin-a", "vitamin-c", "vitamin-d", "vitamin-e", "vitamin-k", "vitamin-b1", "vitamin-b2", "vitamin-pp",
+        "vitamin-b6", "vitamin-b9", "vitamin-b12")
+    box.addView(text("Minerals", MaterialR.attr.textAppearanceTitleSmall), spaced(top = R.dimen.space_m))
+    group("calcium", "iron", "magnesium", "zinc", "phosphorus")
     box.addView(muted(
         "— means no data." + if (partial.isNotEmpty()) " + means some foods have no data, so the real total may be higher." else "",
     ), spaced(top = R.dimen.space_s))
@@ -724,7 +729,25 @@ fun MainActivity.quickAdd(target: Target, existing: Entry? = null) {
         number("Carbs (g)", m?.carbs), number("Fat (g)", m?.fat),
     )
     val meals = chips(MEALS, MEALS.indexOf(target.meal).coerceAtLeast(0))
-    val views = listOf<View>(name.layout) + numbers.map { it.layout } + if (target.forDiary) listOf(meals) else emptyList()
+    // Optional nutrients, folded away until asked for. Blank stays unknown.
+    val more = NUTRIENTS.map { n ->
+        val stored = existing?.extra?.get(n.key)?.let { it * n.perGram }
+        n to number("${n.label} (${n.unit})", stored)
+    }
+    val initial = more.associate { (n, input) -> n.key to input.string }
+    val section = column(R.dimen.space_xs).apply {
+        setPadding(0, 0, 0, 0)
+        more.forEach { addView(it.second.layout, spaced(top = R.dimen.space_s)) }
+        visibility = View.GONE
+    }
+    lateinit var toggle: Button
+    toggle = link("More nutrients (optional) ▾") {
+        val open = section.visibility != View.VISIBLE
+        section.visibility = if (open) View.VISIBLE else View.GONE
+        toggle.text = "More nutrients (optional) ${if (open) "▴" else "▾"}"
+    } as Button
+    val views = listOf<View>(name.layout) + numbers.map { it.layout } +
+        (if (target.forDiary) listOf(meals) else emptyList()) + listOf(toggle, section)
     form(
         if (existing == null) "Quick add" else "Edit quick add", views,
         if (existing == null) "Add" else "Save",
@@ -733,14 +756,19 @@ fun MainActivity.quickAdd(target: Target, existing: Entry? = null) {
         val kcal = numbers[0].amount()
         // Blank macros count as 0; anything typed must be a valid number.
         val rest = numbers.drop(1).map { if (it.string.isEmpty()) 0.0 else it.amount() }
-        val ok = kcal != null && rest.all { it != null }
+        val extras = more.filter { it.second.string.isNotEmpty() }.map { (n, input) ->
+            // An untouched field keeps the stored value, without the rounding of the text.
+            val kept = existing?.extra?.get(n.key)?.takeIf { input.string == initial[n.key] }
+            n.key to (kept ?: input.amount()?.div(n.perGram))
+        }
+        val ok = kcal != null && rest.all { it != null } && extras.all { it.second != null }
+        if (!ok && extras.any { it.second == null }) section.visibility = View.VISIBLE
         if (ok) {
             val macros = Macros(kcal!!, rest[0]!!, rest[1]!!, rest[2]!!)
             target.add(Entry(
                 existing?.id ?: newId(), target.date, if (target.forDiary) meals.selected() else "",
                 name.string.ifEmpty { "Quick add" }, null, macros,
-                // Extra nutrients no longer apply if the main values were changed.
-                extra = if (existing != null && macros == existing.macros) existing.extra else emptyMap(),
+                extra = extras.associate { it.first to it.second!! },
             ))
         }
         ok

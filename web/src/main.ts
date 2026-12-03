@@ -9,6 +9,7 @@ import {
   allowedAim, bmi, canFast, plan,
 } from "./nutrition";
 import { usesBurn } from "./days";
+import { ringStops } from "./model";
 import { IdbBackend } from "./idb";
 import { Store } from "./store";
 import { readBackup, writeBackup } from "./backup";
@@ -88,16 +89,50 @@ function wavyArc(frac: number, r: number, amp = 2.2, waves = 16): string {
   return "M" + pts.join(" L");
 }
 
-function ring(eaten: number, target: number) {
-  const r = 70, left = target - eaten;
-  const frac = Math.max(0, Math.min(1, target > 0 ? eaten / target : 0));
-  const full = frac >= 0.999;
+function ring(eaten: Macros, target: number) {
+  const r = 70, left = target - eaten.kcal;
+  const colors = ["var(--protein)", "var(--carbs)", "var(--fat)", "var(--primary)"];
+  let drawn = 0;
+  const slices = ringStops(eaten, target).map((end, i) => ({ end, color: colors[i] }))
+    .filter(s => s.end > drawn + 0.001 && (drawn = s.end, true));
   return svg("svg", { class: "ring", width: 180, height: 180, viewBox: "0 0 180 180", role: "img", "aria-label": `${fmt(Math.abs(left))} kcal ${left >= 0 ? "left" : "over"}` },
     svg("circle", { cx: 90, cy: 90, r, fill: "none", stroke: "var(--track)", "stroke-width": 14 }),
-    svg("path", { d: wavyArc(full ? 0.9995 : frac, r), fill: "none", stroke: left < 0 ? "var(--danger)" : "var(--primary)", "stroke-width": 14, "stroke-linecap": "round", "stroke-linejoin": "round" }),
-    svg("text", { x: 90, y: 94, "font-size": 30, "font-weight": 700 }, document.createTextNode(fmt(Math.abs(left)))),
+    // Longest first: each shorter slice is drawn over it, which leaves rounded joins without gaps.
+    ...slices.reverse().map(s => svg("path", { d: wavyArc(Math.min(s.end, 0.9995), r), fill: "none", stroke: s.color, "stroke-width": 14, "stroke-linecap": "round", "stroke-linejoin": "round" })),
+    svg("text", { x: 90, y: 94, "font-size": 30, "font-weight": 700, class: left < 0 ? "over" : "" }, document.createTextNode(fmt(Math.abs(left)))),
     svg("text", { x: 90, y: 116, "font-size": 13 }, document.createTextNode(left >= 0 ? "kcal left" : "kcal over")),
   );
+}
+
+/** Everything known about one day's food: macros against the target, then other nutrients. */
+function nutritionSheet(date: string) {
+  sheet(close => {
+    const day = store.entries(date), eaten = total(day), goal = store.targetFor(date)?.goal;
+    const row = (label: string, value: string, detail?: string, sub = false) =>
+      h("div", { class: sub ? "item sub" : "item" }, h("span", { class: "grow" }, label, detail ? h("div", { class: "muted small" }, detail) : null), h("span", null, value));
+    const macro = (label: string, got: number, target: number | undefined, unit: string, perGram: number) => {
+      const bits: string[] = [];
+      if (target != null) bits.push(`${fmt(Math.abs(target - got))} ${target >= got ? "left" : "over"}`);
+      if (perGram && eaten.kcal > 0) bits.push(`${fmt(got * perGram / eaten.kcal * 100)}% of calories`);
+      return row(label, `${fmt(got)}${target != null ? ` / ${fmt(target)}` : ""} ${unit}`, bits.join(" · "));
+    };
+    // A nutrient total is incomplete when only some of the foods report it.
+    const nutrient = (key: string) => {
+      const x = NUTRIENTS.find(n => n.key === key)!, known = day.filter(e => e.extra[key] != null);
+      const sum = known.reduce((s, e) => s + e.extra[key], 0) * x.perGram;
+      return row(x.label, known.length ? `${fmt1(sum)}${known.length < day.length ? "+" : ""} ${x.unit}` : "—", undefined, x.sub);
+    };
+    const group = (title: string, keys: string[]) => [h("h2", { class: "pad" }, title), ...keys.map(nutrient)];
+    const keys = NUTRIENTS.map(n => n.key), from = keys.indexOf("vitamin-a"), minerals = ["calcium", "iron", "magnesium", "zinc", "phosphorus"];
+    return [h("h2", null, "Today's nutrition"),
+      macro("Calories", eaten.kcal, goal?.kcal, "kcal", 0), macro("Protein", eaten.protein, goal?.protein, "g", 4),
+      macro(store.netCarbs ? "Net carbs" : "Carbs", carbsOf(day, store.netCarbs), goal?.carbs, "g", 4), macro("Fat", eaten.fat, goal?.fat, "g", 9),
+      ...group("Fats, fibre and salts", keys.slice(0, from)),
+      ...group("Vitamins", keys.slice(from).filter(k => !minerals.includes(k))),
+      ...group("Minerals", minerals),
+      h("p", { class: "muted small" }, "— means no data. + means some foods have no data, so the real total may be higher. Many database foods list no vitamins."),
+      h("button", { class: "text block", onClick: close }, "Close")];
+  });
 }
 
 function macroBar(label: string, got: number, goal: number, color: string) {
@@ -112,7 +147,7 @@ function homeView() {
   const date = today();
   const target = store.targetFor(date);
   const eaten = total(store.entries(date));
-  const out: Node[] = [h("h1", null, "LeanLedger")];
+  const out: Node[] = [h("h1", null, "LeanLedger"), weekStrip()];
 
   if (!target) {
     out.push(h("div", { class: "card" }, h("h2", null, "Set your targets"),
@@ -121,7 +156,7 @@ function homeView() {
   } else {
     const g = target.goal;
     const burn = store.addedCalories(date);
-    out.push(h("div", { class: "card" }, ring(eaten.kcal, g.kcal),
+    out.push(h("div", { class: "card tap", onClick: () => nutritionSheet(date) }, ring(eaten, g.kcal),
       h("p", { class: "muted", style: undefined }, `Eaten ${fmt(eaten.kcal)} of ${fmt(g.kcal)} kcal`),
       h("div", { class: "macros" }, macroBar("Protein", eaten.protein, g.protein, "var(--protein)"),
         macroBar(store.netCarbs ? "Net carbs" : "Carbs", carbsOf(store.entries(date), store.netCarbs), g.carbs, "var(--carbs)"), macroBar("Fat", eaten.fat, g.fat, "var(--fat)")),
@@ -130,13 +165,19 @@ function homeView() {
         (store.countTef ? `Digestion ${fmt(store.countedTef(date))}, ` : "") +
         `exercise ${fmt(store.exercises(date).reduce((s, x) => s + x.kcal, 0))}, steps ${fmt(store.stepCalories(date))}.`),
       usesBurn(store.settingsFor(date)) && h("p", { class: "muted small" }, "The target goes higher on very active days."),
-      target.atMinimum && h("p", { class: "muted small" }, "Target is held at a minimum level.")));
+      target.atMinimum && h("p", { class: "muted small" }, "Target is held at a minimum level."),
+      h("button", { class: "text block" }, "Macros, vitamins and more")));
   }
 
   const reminder = backupReminder();
-  if (reminder) out.splice(1, 0, reminder);
-  out.push(waterCard(date), stepsCard(date), streakCard(), fastCard());
+  if (reminder) out.splice(2, 0, reminder);
+  if (ui.updateReady) out.splice(2, 0, updateBanner());
+  out.push(waterCard(date), stepsCard(date), fastCard());
   return out;
+}
+
+function updateBanner() {
+  return h("div", { class: "banner" }, "A new version is ready. ", h("button", { class: "text", onClick: ui.updateReady! }, "Update now"));
 }
 
 /** Browser data can be wiped, so ask for a backup when there is data and none in the last 7 days. */
@@ -149,13 +190,53 @@ function backupReminder() {
     "Browser data can be erased.", h("div", { class: "pad" }, h("button", { class: "primary", onClick: () => exportBackup() }, "Back up now")));
 }
 
+/** Fill level of the last pool drawn, so a new one rises from there. */
+let poolFrom = 0;
+
+function waterVisual(ml: number, goal: number) {
+  const pct = Math.min(100, ml / goal * 100), cup = store.waterCup;
+  const label = { role: "img", "aria-label": `${ml} of ${goal} ml of water` };
+  if (store.waterStyle === "bar") return h("div", { class: "bar", ...label }, h("i", { vars: { width: `${pct}%` } }));
+  if (store.waterStyle === "glasses") {
+    return h("div", { class: "glasses", ...label }, ...Array.from({ length: Math.min(24, Math.ceil(goal / cup)) }, (_, i) =>
+      h("span", null, h("i", { vars: { height: `${Math.max(0, Math.min(1, (ml - i * cup) / cup)) * 100}%` } }))));
+  }
+  const from = poolFrom; poolFrom = pct;
+  return h("div", { class: "pool", ...label }, h("i", { class: pct >= 100 ? "full" : "", vars: { "--from": `${from}%`, "--to": `${pct}%` } }),
+    h("b", null, `${Math.round(ml / goal * 100)}%`));
+}
+
 function waterCard(date: string) {
-  const ml = store.water(date), goal = store.waterGoal;
-  const set = (v: number) => { store.setWater(date, Math.max(0, v)); render(); };
+  const ml = store.water(date), goal = store.waterGoal, cup = store.waterCup;
+  const set = (v: number) => { store.setWater(date, Math.max(0, Math.min(10_000, v))); render(); };
+  const other = inputEl({ inputmode: "numeric", placeholder: "Other amount (ml)", "aria-label": "Other amount in ml" });
   return h("div", { class: "card" }, h("div", { class: "row between" }, h("h2", null, "Water"), h("span", { class: "muted" }, `${ml} / ${goal} ml`)),
-    h("div", { class: "bar" }, h("i", { vars: { width: `${Math.min(100, ml / goal * 100)}%` } })),
-    h("div", { class: "row pad" }, h("button", { class: "grow", onClick: () => set(ml - 250) }, "− 250 ml"),
-      h("button", { class: "grow primary", onClick: () => set(ml + 250) }, "+ 250 ml")));
+    waterVisual(ml, goal),
+    h("div", { class: "row pad" }, h("button", { class: "grow", onClick: () => set(ml - cup) }, `− ${cup} ml`),
+      h("button", { class: "grow primary", onClick: () => set(ml + cup) }, `+ ${cup} ml`)),
+    h("div", { class: "row" }, h("div", { class: "grow" }, other), h("button", { onClick: () => {
+      const v = parseAmount(num(other));
+      if (v == null || v <= 0 || v > 5000) return err("Enter 1 to 5000 ml.");
+      set(ml + Math.round(v));
+    } }, "Add")),
+    h("button", { class: "text", onClick: () => waterSheet() }, "Customize water"));
+}
+
+function waterSheet() {
+  sheet(close => {
+    const style = selectEl([["pool", "Pool"], ["glasses", "Glasses"], ["bar", "Bar"]], store.waterStyle);
+    const cup = inputEl({ inputmode: "numeric", value: String(store.waterCup) });
+    const goal = inputEl({ inputmode: "numeric", value: String(store.waterGoal) });
+    return [h("h2", null, "Water"), ...field("Look", style), ...field("Glass size (ml)", cup), ...field("Daily goal (ml)", goal),
+      h("button", { class: "primary block pad", onClick: () => {
+        const c = parseAmount(num(cup)), g = parseAmount(num(goal));
+        if (c == null || !Number.isInteger(c) || c < 50 || c > 1000) return err("Glass size: 50 to 1000 ml.");
+        if (g == null || !Number.isInteger(g) || g < 250 || g > 10_000) return err("Daily goal: 250 to 10000 ml.");
+        store.waterStyle = num(style); store.waterCup = c; store.waterGoal = g;
+        close(); render();
+      } }, "Save"),
+      h("button", { class: "text block", onClick: close }, "Close")];
+  });
 }
 
 function stepsCard(date: string) {
@@ -173,9 +254,17 @@ function stepsCard(date: string) {
     steps > 0 && h("p", { class: "muted small" }, `About ${fmt(store.stepCalories(date))} kcal burned (estimate).`));
 }
 
-function streakCard() {
-  const n = streak(store.loggedDates(), today());
-  return h("div", { class: "card row between" }, h("h2", null, "Logging streak"), h("span", null, n === 1 ? "1 day" : `${n} days`));
+/** Monday to Sunday of this week: a filled circle with a check for each day with food logged. */
+function weekStrip() {
+  const t = today(), logged = store.loggedDates(), n = streak(logged, t);
+  const monday = addDays(t, -((parseDate(t).getDay() + 6) % 7));
+  return h("div", null,
+    h("div", { class: "week" }, ...["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"].map((name, i) => {
+      const day = addDays(monday, i), done = logged.has(day);
+      return h("div", { class: day === t ? "today" : "", role: "img", "aria-label": `${name}, ${done ? "logged" : "not logged"}` },
+        h("span", null, name[0]), h("b", { class: done ? "done" : "" }, done ? "✓" : ""));
+    })),
+    h("p", { class: "muted small" }, n === 0 ? "Log a food to start a streak." : `Logging streak: ${n} ${n === 1 ? "day" : "days"}`));
 }
 
 function fastCard() {
@@ -276,7 +365,8 @@ function editEntry(e: Entry) {
     const body: (Node | null)[] = [h("h2", null, e.name)];
     if (e.grams != null) body.push(...field("Amount (g or ml)", grams));
     else body.push(...field("Calories", kcal));
-    body.push(...field("Meal", meal),
+    const more = e.grams == null ? nutrientFields(e.extra) : null;
+    body.push(...field("Meal", meal), more?.node ?? null,
       h("button", { class: "text", onClick: () => { close(); copyToDays(e); } }, "Copy to other days"),
       h("div", { class: "row pad" },
         h("button", { class: "danger", onClick: () => {
@@ -292,7 +382,8 @@ function editEntry(e: Entry) {
             next = withGrams(e, g);
           } else {
             const k = parseAmount(num(kcal)); if (k == null) return err("Enter calories.");
-            next = { ...e, macros: { ...e.macros, kcal: k } };
+            const extra = more!.read(); if (!extra) { more!.node.setAttribute("open", ""); return err("Nutrients must be numbers, or empty."); }
+            next = { ...e, macros: { ...e.macros, kcal: k }, extra };
           }
           store.save({ ...next, meal: num(meal) }); close(); afterChange();
         } }, "Save")));
@@ -493,20 +584,46 @@ function amountSheet(food: Food, startGrams?: number) {
   });
 }
 
+/** Optional nutrients, folded away until opened. read() gives grams, or null when a field is not a number. */
+function nutrientFields(extra: Record<string, number> = {}) {
+  const rows = NUTRIENTS.map(n => {
+    const text = extra[n.key] == null ? "" : String(Math.round(extra[n.key] * n.perGram * 100) / 100);
+    return { n, text, input: inputEl({ value: text, "aria-label": `${n.label} (${n.unit})` }) };
+  });
+  const node = h("details", { class: "more" }, h("summary", null, "More nutrients (optional)"),
+    ...rows.flatMap(r => field(`${r.n.label} (${r.n.unit})`, r.input)));
+  const read = () => {
+    const out: Record<string, number> = {};
+    for (const { n, text, input } of rows) {
+      const typed = num(input).trim();
+      if (!typed) continue;
+      // An untouched field keeps the stored value, without the rounding of the text.
+      const v = typed === text ? extra[n.key] : (parseAmount(typed) ?? NaN) / n.perGram;
+      if (!(v >= 0)) return null;
+      out[n.key] = v;
+    }
+    return out;
+  };
+  return { node, read };
+}
+
 function quickAdd() {
   sheet(close => {
     const name = inputEl({ inputmode: "text", placeholder: "Quick add" });
     const f = ["Calories", "Protein (g)", "Carbs (g)", "Fat (g)"].map(l => inputEl({ placeholder: l, "aria-label": l }));
     const meal = selectEl(MEALS.map(m => [m, m]), ui.meal);
+    const more = nutrientFields();
     return [h("h2", null, "Quick add"), ...field("Name (optional)", name), ...field("Calories", f[0]), ...field("Protein (g)", f[1]),
-      ...field("Carbs (g)", f[2]), ...field("Fat (g)", f[3]), ...field("Meal", meal),
+      ...field("Carbs (g)", f[2]), ...field("Fat (g)", f[3]), ...field("Meal", meal), more.node,
       h("div", { class: "row pad" }, h("span", { class: "grow" }), h("button", { onClick: close }, "Cancel"),
         h("button", { class: "primary", onClick: () => {
+          const extra = more.read();
+          if (!extra) { more.node.setAttribute("open", ""); return err("Nutrients must be numbers, or empty."); }
           const v = f.map(x => (num(x).trim() === "" ? 0 : parseAmount(num(x))));
           if (v.some(x => x == null) || !(v[0]! > 0)) return err("Enter calories above 0. Other values may be empty or numbers.");
           ui.meal = num(meal);
           store.save(makeEntry({ id: newId(), date: ui.date, meal: ui.meal, name: num(name).trim() || "Quick add",
-            macros: { kcal: v[0]!, protein: v[1]!, carbs: v[2]!, fat: v[3]! } }));
+            macros: { kcal: v[0]!, protein: v[1]!, carbs: v[2]!, fat: v[3]! }, extra }));
           close(); toast(`Added to ${ui.meal}`); afterChange();
         } }, "Add"))];
   });
@@ -1038,7 +1155,7 @@ function measureSheet(date: string) {
 
 function moreView() {
   const out: Node[] = [h("h1", null, "More")];
-  if (ui.updateReady) out.push(h("div", { class: "banner" }, "A new version is ready. ", h("button", { class: "text", onClick: ui.updateReady }, "Update now")));
+  if (ui.updateReady) out.push(updateBanner());
 
   const t = store.goal;
   out.push(h("div", { class: "card" }, h("h2", null, "Targets"),
@@ -1247,7 +1364,9 @@ async function start() {
   document.addEventListener("visibilitychange", () => { if (!document.hidden && !document.querySelector(".scrim")) { newDay(); render(); } });
   if ("serviceWorker" in navigator && import.meta.env.PROD) {
     const reg = await navigator.serviceWorker.register("./sw.js");
-    const offer = (w: ServiceWorker) => { ui.updateReady = () => { w.postMessage("skip"); }; if (ui.tab === "more") render(); toast("A new version is ready. Open More to update."); };
+    const offer = (w: ServiceWorker) => { ui.updateReady = () => { w.postMessage("skip"); }; if ((ui.tab === "more" || ui.tab === "home") && !document.querySelector(".scrim")) render(); };
+    // An installed app can stay open for days, so look again each time it comes back to the front.
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) void reg.update().catch(() => {}); });
     if (reg.waiting && navigator.serviceWorker.controller) offer(reg.waiting);
     reg.addEventListener("updatefound", () => {
       const w = reg.installing; w?.addEventListener("statechange", () => { if (w.state === "installed" && navigator.serviceWorker.controller) offer(w); });

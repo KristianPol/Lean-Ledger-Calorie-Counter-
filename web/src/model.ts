@@ -24,8 +24,20 @@ export const NUTRIENTS: Nutrient[] = [
   n("added-sugars", "Added sugars", "g", 1, true),
   n("vitamin-a", "Vitamin A", "µg", 1_000_000),
   n("vitamin-c", "Vitamin C", "mg", 1_000),
+  n("vitamin-d", "Vitamin D", "µg", 1_000_000),
+  n("vitamin-e", "Vitamin E", "mg", 1_000),
+  n("vitamin-k", "Vitamin K", "µg", 1_000_000),
+  n("vitamin-b1", "Vitamin B1 (thiamin)", "mg", 1_000),
+  n("vitamin-b2", "Vitamin B2 (riboflavin)", "mg", 1_000),
+  n("vitamin-pp", "Vitamin B3 (niacin)", "mg", 1_000),
+  n("vitamin-b6", "Vitamin B6", "mg", 1_000),
+  n("vitamin-b9", "Folate (B9)", "µg", 1_000_000),
+  n("vitamin-b12", "Vitamin B12", "µg", 1_000_000),
   n("calcium", "Calcium", "mg", 1_000),
   n("iron", "Iron", "mg", 1_000),
+  n("magnesium", "Magnesium", "mg", 1_000),
+  n("zinc", "Zinc", "mg", 1_000),
+  n("phosphorus", "Phosphorus", "mg", 1_000),
 ];
 
 /** Extra nutrients in grams. A missing key means unknown, not zero. */
@@ -82,6 +94,20 @@ export const dateStr = (d: Date) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-
 export const parseDate = (s: string) => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
 export const addDays = (s: string, n: number) => { const d = parseDate(s); d.setDate(d.getDate() + n); return dateStr(d); };
 export const today = () => dateStr(new Date());
+
+/**
+ * Where each macro's slice of the calorie ring ends, as parts of the full ring: protein, carbs, fat, then calories
+ * without macros. The ring is full once the food reaches the budget.
+ */
+export function ringStops(eaten: Macros, budget: number): number[] {
+  const kcal = [eaten.protein * 4, eaten.carbs * 4, eaten.fat * 9];
+  const parts = [...kcal, Math.max(0, eaten.kcal - kcal[0] - kcal[1] - kcal[2])];
+  const all = parts.reduce((a, b) => a + b, 0);
+  if (all <= 0 || budget <= 0) return parts.map(() => 0);
+  const filled = Math.min(1, eaten.kcal / budget);
+  let sum = 0;
+  return parts.map(p => (sum += p) / all * filled);
+}
 
 /** Days in a row with food logged. An empty today does not break the streak. */
 export function streak(logged: Set<string>, todayStr: string): number {

@@ -1,5 +1,7 @@
 package local.caloriecounter
 
+import android.graphics.drawable.GradientDrawable
+import android.content.res.ColorStateList
 import android.content.Intent
 import android.health.connect.HealthPermissions
 import android.graphics.ImageDecoder
@@ -106,6 +108,7 @@ class MainActivity : AppCompatActivity() {
         }
         render()
         syncSteps()
+        autoCheckForUpdate { if (tabs.selectedItemId == R.id.tab_dashboard) render() }
     }
 
     override fun onSaveInstanceState(out: Bundle) {
@@ -156,11 +159,15 @@ class MainActivity : AppCompatActivity() {
         val calculated = target?.deficit != null
         val added = if (calculated) 0.0 else store.addedCalories(today.toString())
         page.addView(title("Today"), spaced(R.dimen.space_m))
-        val days = streak(store.loggedDates(), today)
+        val logged = store.loggedDates()
+        page.addView(weekRow(logged, today), spaced(R.dimen.space_s))
+        val days = streak(logged, today)
         page.addView(muted(
             if (days == 0) "Log a food to start a streak."
             else "Logging streak: $days ${if (days == 1) "day" else "days"}",
         ), spaced(R.dimen.space_m))
+
+        updateBanner()?.let { banner -> card(page) { banner(it) } }
 
         card(page) { box ->
             box.addView(heading("Calories"))
@@ -172,8 +179,17 @@ class MainActivity : AppCompatActivity() {
             }
             val budget = goal.kcal + added
             val left = budget - eaten.kcal
-            val ring = ring(R.dimen.ring, R.dimen.ring_width, eaten.kcal, budget, R.color.primary,
-                "${abs(left).whole()}\n${if (left >= 0) "Remaining" else "Over"}", MaterialR.attr.textAppearanceTitleLarge)
+            val side = px(R.dimen.ring)
+            val ring = FrameLayout(this).apply {
+                val colors = listOf(R.color.protein, R.color.carbs, R.color.fat, R.color.primary).map { getColor(it) }
+                addView(MacroRingView(context, ringStops(eaten, budget).zip(colors)).apply {
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }, FrameLayout.LayoutParams(side, side))
+                addView(text("${abs(left).whole()}\n${if (left >= 0) "Remaining" else "Over"}",
+                    MaterialR.attr.textAppearanceTitleLarge).centered().apply {
+                    if (left < 0) setTextColor(themeColor(this, androidx.appcompat.R.attr.colorError))
+                }, FrameLayout.LayoutParams(side, side))
+            }
             val numbers = column(R.dimen.space_xs).apply {
                 listOfNotNull(
                     (if (calculated) "Target" else "Goal") to goal.kcal, "Food" to eaten.kcal,
@@ -185,6 +201,9 @@ class MainActivity : AppCompatActivity() {
             }
             box.addView(hrow(ring to wrap(), numbers to weighted().apply { marginStart = px(R.dimen.space_l) }),
                 spaced(top = R.dimen.space_m))
+            val details = { dayNutrition(todayEntries, goal) }
+            (box.parent as View).setOnClickListener { details() }
+            box.addView(link("Macros, vitamins and more") { details() }, spaced(top = R.dimen.space_s))
         }
 
         card(page) { breakdownCard(it, today, eaten) }
@@ -221,6 +240,42 @@ class MainActivity : AppCompatActivity() {
             box.addView(heading("Weight"))
             box.addView(chart(history), chartParams())
         }
+    }
+
+    /** Monday to Sunday of this week: a filled circle with a check for each day with food logged. */
+    private fun weekRow(logged: Set<String>, today: LocalDate): LinearLayout {
+        val row = hrow()
+        val monday = today.minusDays(today.dayOfWeek.value - 1L)
+        for (i in 0L..6L) {
+            val day = monday.plusDays(i)
+            val done = day.toString() in logged
+            val name = day.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
+            row.addView(column(R.dimen.space_xs).apply {
+                setPadding(0, 0, 0, 0)
+                gravity = android.view.Gravity.CENTER_HORIZONTAL
+                contentDescription = "$name, ${if (done) "logged" else "not logged"}"
+                isFocusable = true
+                addView(text(name.take(1), MaterialR.attr.textAppearanceTitleSmall).apply {
+                    if (day == today) setTextColor(themeColor(this, androidx.appcompat.R.attr.colorPrimary))
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }.centered(), spaced())
+                addView(ImageView(context).apply {
+                    val color = themeColor(this, androidx.appcompat.R.attr.colorPrimary)
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        if (done) setColor(color)
+                        else setStroke(px(R.dimen.week_stroke), if (day == today) color else getColor(R.color.track))
+                    }
+                    if (done) {
+                        setImageResource(R.drawable.ic_check)
+                        imageTintList = ColorStateList.valueOf(themeColor(this, MaterialR.attr.colorOnPrimary))
+                        setPadding(px(R.dimen.space_xs), px(R.dimen.space_xs), px(R.dimen.space_xs), px(R.dimen.space_xs))
+                    }
+                }, LinearLayout.LayoutParams(px(R.dimen.week_circle), px(R.dimen.week_circle))
+                    .apply { topMargin = px(R.dimen.space_xs) })
+            }, weighted())
+        }
+        return row
     }
 
     /** Where the day's burned calories come from, and the target when it is calculated from them. */
@@ -475,7 +530,14 @@ class MainActivity : AppCompatActivity() {
                 Triple(if (store.netCarbs) "Net carbs (g)" else "Carbs (g)", carbsOf(day, store.netCarbs), goal.carbs),
                 Triple("Fat (g)", eaten.fat, goal.fat), Triple("Protein (g)", eaten.protein, goal.protein),
             ).forEach { (label, value, target) ->
-                box.addView(listRow(label, null, "${value.whole()} / ${target.whole()}"), spaced())
+                val left = target - value
+                // Share of the day's energy: 4 kcal per gram of protein and carbs, 9 per gram of fat.
+                val perGram = when { label.startsWith("Protein") -> 4; label.startsWith("Fat") -> 9
+                    label.startsWith("Calories") -> 0; else -> 4 }
+                val share = if (perGram == 0 || eaten.kcal <= 0) "" else
+                    " · ${(value * perGram / eaten.kcal * 100).whole()}% of calories"
+                box.addView(listRow(label, "${abs(left).whole()} ${if (left >= 0) "left" else "over"}$share",
+                    "${value.whole()} / ${target.whole()}"), spaced())
             }
         }
         // A nutrient total is incomplete when only some of the foods report it.

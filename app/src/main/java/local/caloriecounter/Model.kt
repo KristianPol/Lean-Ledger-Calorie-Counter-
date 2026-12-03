@@ -40,8 +40,20 @@ val NUTRIENTS = listOf(
     Nutrient("added-sugars", "Added sugars", "g", sub = true),
     Nutrient("vitamin-a", "Vitamin A", "µg", 1_000_000.0),
     Nutrient("vitamin-c", "Vitamin C", "mg", 1_000.0),
+    Nutrient("vitamin-d", "Vitamin D", "µg", 1_000_000.0),
+    Nutrient("vitamin-e", "Vitamin E", "mg", 1_000.0),
+    Nutrient("vitamin-k", "Vitamin K", "µg", 1_000_000.0),
+    Nutrient("vitamin-b1", "Vitamin B1 (thiamin)", "mg", 1_000.0),
+    Nutrient("vitamin-b2", "Vitamin B2 (riboflavin)", "mg", 1_000.0),
+    Nutrient("vitamin-pp", "Vitamin B3 (niacin)", "mg", 1_000.0),
+    Nutrient("vitamin-b6", "Vitamin B6", "mg", 1_000.0),
+    Nutrient("vitamin-b9", "Folate (B9)", "µg", 1_000_000.0),
+    Nutrient("vitamin-b12", "Vitamin B12", "µg", 1_000_000.0),
     Nutrient("calcium", "Calcium", "mg", 1_000.0),
     Nutrient("iron", "Iron", "mg", 1_000.0),
+    Nutrient("magnesium", "Magnesium", "mg", 1_000.0),
+    Nutrient("zinc", "Zinc", "mg", 1_000.0),
+    Nutrient("phosphorus", "Phosphorus", "mg", 1_000.0),
 )
 
 /** Extra nutrients, in grams. A missing key means unknown, which is not the same as zero. */
@@ -119,6 +131,20 @@ data class Exercise(val id: Long, val date: String, val name: String, val kcal: 
         fun fromJson(o: JSONObject) =
             Exercise(o.getLong("id"), o.getString("date"), o.getString("name"), o.getDouble("kcal"))
     }
+}
+
+/**
+ * Where each macro's slice of the calorie ring ends, as parts of the full ring: protein, carbs, fat, then calories
+ * without macros. The ring is full once the food reaches the budget.
+ */
+fun ringStops(eaten: Macros, budget: Double): List<Float> {
+    val kcal = listOf(eaten.protein * 4, eaten.carbs * 4, eaten.fat * 9)
+    val parts = kcal + maxOf(0.0, eaten.kcal - kcal.sum())
+    val total = parts.sum()
+    if (total <= 0 || budget <= 0) return parts.map { 0f }
+    val filled = minOf(1.0, eaten.kcal / budget)
+    var sum = 0.0
+    return parts.map { sum += it; (sum / total * filled).toFloat() }
 }
 
 /** Days in a row with food logged. An empty today does not break the streak, because the day is not over. */

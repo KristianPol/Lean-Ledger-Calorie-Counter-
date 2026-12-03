@@ -11,6 +11,10 @@ class DaysTest {
 
     @Test fun savedCopyKeepsItsOwnWeightAndSettings() {
         // weight 80 gives BMR 1780; plus 520 added, minus 500
+        // Ring slices end at protein, carbs, fat and the rest; half the budget fills half the ring.
+        val stops = ringStops(Macros(1000.0, 50.0, 100.0, 40.0), 2000.0)
+        assertEquals(0.1f, stops[0], 0.001f)
+        assertEquals(0.5f, stops[3], 0.001f)
         val day = DaySettings(base, 500.0, adult, 80.0)
         // The usual day is a lower bound; a very active day goes above it, and old saved days ignore it.
         val usual = day.copy(typical = true)
