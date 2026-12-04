@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { countsTef, daySettings, daySettingsFromJson, daySettingsToJson, dayTarget, daySteps } from "./days";
+import { countsTef, daySettings, daySettingsFromJson, daySettingsToJson, dayTarget, daySteps, swipeStep } from "./days";
 
 const base = { kcal: 2000, protein: 150, carbs: 200, fat: 66.7 };
 const adult = { sex: "MALE" as const, age: 30, heightCm: 180, weightKg: 90 };
@@ -39,4 +39,8 @@ describe("day settings", () => {
     expect(daySettingsFromJson(daySettingsToJson(empty))).toEqual(empty);
     expect(daySteps(empty, 10000)).toBe(0);
   });
+});
+
+test("swipes", () => {
+  expect([swipeStep(-200, 20, 100), swipeStep(200, -20, 100), swipeStep(-50, 0, 100), swipeStep(-200, 150, 100)]).toEqual([1, -1, 0, 0]);
 });

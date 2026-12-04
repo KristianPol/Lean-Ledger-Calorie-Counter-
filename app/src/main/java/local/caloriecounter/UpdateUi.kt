@@ -9,7 +9,7 @@ import android.widget.TextView
 import androidx.core.content.FileProvider
 import com.google.android.material.materialswitch.MaterialSwitch
 import java.io.File
-import java.time.LocalDate
+import kotlin.math.abs
 
 private fun MainActivity.installedVersion() =
     packageManager.getPackageInfo(packageName, 0).versionName.orEmpty()
@@ -28,17 +28,21 @@ private fun MainActivity.foundRelease(): Release? {
 }
 
 private var checking = false
+private const val HOUR_MS = 60 * 60 * 1000L
 
-/** Asks GitHub for a newer release, at most once a day, unless switched off. [found] runs when there is one. */
+/** Asks GitHub for a newer release, at most once an hour, unless switched off. [found] runs when there is one. */
 fun MainActivity.autoCheckForUpdate(found: () -> Unit) {
     val p = updatePrefs()
-    val today = LocalDate.now().toString()
-    if (checking || !p.getBoolean("auto", true) || p.getString("checked", null) == today) return
+    val now = System.currentTimeMillis()
+    // A new key: "checked" held a date string in older versions. abs() so a clock set back cannot block checks.
+    if (checking || !p.getBoolean("auto", true) || abs(now - p.getLong("checkedAt", 0)) < HOUR_MS) return
     checking = true
+    // Saved before asking, so a failed or rate-limited check also waits an hour.
+    p.edit().putLong("checkedAt", now).apply()
     background({ latestRelease() }) { result ->
         checking = false
         result.onSuccess { release ->
-            p.edit().putString("checked", today).putString("tag", release?.tag)
+            p.edit().putString("tag", release?.tag)
                 .putString("url", release?.url).putLong("size", release?.size ?: 0).apply()
             if (foundRelease() != null) found()
         }
@@ -86,10 +90,13 @@ fun MainActivity.updateCard(box: LinearLayout) {
     }
     actions.addView(button("Check for updates") { check() })
     box.addView(MaterialSwitch(this).apply {
-        text = "Check automatically once a day"
+        text = "Check automatically every hour"
         isChecked = updatePrefs().getBoolean("auto", true)
         setOnCheckedChangeListener { _, on -> updatePrefs().edit().putBoolean("auto", on).apply() }
     }, spaced(top = R.dimen.space_s))
+    box.addView(link("What's new") {
+        startActivity(Intent(this, LegalActivity::class.java).putExtra(LegalActivity.FILE, LegalActivity.CHANGELOG))
+    }, spaced())
 }
 
 private fun MainActivity.install(release: Release, status: TextView, actions: LinearLayout) {

@@ -39,9 +39,9 @@ LeanLedger is a private calorie and macro tracker. It runs as a native Android a
 
 Native Kotlin with Material 3. Source is in `app/`.
 
-    ./gradlew testDebugUnitTest assembleDebug
+    ./gradlew testDebugUnitTest assembleRelease
 
-The APK is at `app/build/outputs/apk/debug/app-debug.apk`. You need the Android SDK, set in `local.properties`.
+The APK is at `app/build/outputs/apk/release/app-release.apk`. You need the Android SDK, set in `local.properties`.
 
 ## Web app (iPhone and other browsers)
 

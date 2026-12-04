@@ -7,8 +7,17 @@ android {
         applicationId = "local.caloriecounter"
         minSdk = 29
         targetSdk = 36
-        versionCode = 24
-        versionName = "0.24"
+        versionCode = 25
+        versionName = "0.30"
+    }
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            // The debug key on purpose: installed copies only accept updates signed with the same key.
+            signingConfig = signingConfigs.getByName("debug")
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -24,7 +33,7 @@ dependencies {
 }
 
 val copyLegal = tasks.register<Copy>("copyLegal") {
-    from(rootProject.layout.projectDirectory) { include("PRIVACY.md", "TERMS.md", "THIRD_PARTY.md", "SECURITY.md") }
+    from(rootProject.layout.projectDirectory) { include("PRIVACY.md", "TERMS.md", "THIRD_PARTY.md", "SECURITY.md", "CHANGELOG.md") }
     into("src/main/assets") // generated, not committed
 }
 tasks.named("preBuild") { dependsOn(copyLegal) }

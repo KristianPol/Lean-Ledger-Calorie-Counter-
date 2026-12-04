@@ -75,3 +75,7 @@ export const daySettingsFromJson = (o: any): DaySettings => ({
   typical: o.typical ?? false,
   sedentary: o.sedentary ?? false,
 });
+
+/** Days to move for a swipe: left is the next day. 0 when it is too short or mostly vertical. */
+export const swipeStep = (dx: number, dy: number, min: number) =>
+  Math.abs(dx) < min || Math.abs(dx) < 2 * Math.abs(dy) ? 0 : dx < 0 ? 1 : -1;

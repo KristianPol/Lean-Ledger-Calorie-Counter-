@@ -8,7 +8,7 @@ import { ACTIVITY_FACTOR, BASELINE_STEPS,
   AGES, Activity, Aim, Body, CUSTOM_DEFICIT, CUSTOM_SURPLUS, DEFICITS, FAST_HOURS, HEIGHTS_CM, SURPLUSES, WEIGHTS_KG,
   allowedAim, bmi, canFast, plan,
 } from "./nutrition";
-import { currentBody, dailyMovement, daySteps, usesBurn } from "./days";
+import { swipeStep, currentBody, dailyMovement, daySteps, usesBurn } from "./days";
 import { ringStops } from "./model";
 import { IdbBackend } from "./idb";
 import { Store } from "./store";
@@ -21,6 +21,7 @@ import privacyMd from "../../PRIVACY.md?raw";
 import termsMd from "../../TERMS.md?raw";
 import thirdPartyMd from "../../THIRD_PARTY.md?raw";
 import securityMd from "../../SECURITY.md?raw";
+import changelogMd from "../../CHANGELOG.md?raw";
 import {
   COMPLETE_DAY_KCAL, CORRECTION_MINIMUM, CORRECTION_WAIT_DAYS, ESTIMATE_DAYS, MIN_FOOD_DAYS, MIN_WEIGH_INS, MIN_WEIGH_SPAN,
   estimateMaintenance, losingTooFast, nextCorrection, plausible, weekSummary, weightTrend,
@@ -271,14 +272,15 @@ function stepsCard(date: string) {
     steps > 0 && h("p", { class: "muted small" }, `About ${fmt(store.stepCalories(date))} kcal burned (estimate). The first ${BASELINE_STEPS} steps are part of daily movement.`));
 }
 
-/** Monday to Sunday of this week: a filled circle with a check for each day with food logged. */
+/** Monday to Sunday of this week: a filled circle with a check for each day with food logged. Tap opens the day. */
 function weekStrip() {
   const t = today(), logged = store.loggedDates(), n = streak(logged, t);
   const monday = addDays(t, -((parseDate(t).getDay() + 6) % 7));
   return h("div", null,
     h("div", { class: "week" }, ...["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"].map((name, i) => {
       const day = addDays(monday, i), done = logged.has(day);
-      return h("div", { class: day === t ? "today" : "", role: "img", "aria-label": `${name}, ${done ? "logged" : "not logged"}` },
+      return h("button", { class: day === t ? "today" : "", "aria-label": `${name}, ${done ? "logged" : "not logged"}. Open in diary`,
+        onClick: () => { ui.date = day; ui.tab = "diary"; render(); window.scrollTo(0, 0); } },
         h("span", null, name[0]), h("b", { class: done ? "done" : "" }, done ? "✓" : ""));
     })),
     h("p", { class: "muted small" }, n === 0 ? "Log a food to start a streak." : `Logging streak: ${n} ${n === 1 ? "day" : "days"}`));
@@ -318,8 +320,13 @@ function diaryView() {
   const out: Node[] = [h("h1", null, "Diary")];
   out.push(h("div", { class: "card row between" },
     h("button", { class: "icon", "aria-label": "Previous day", onClick: () => { ui.date = addDays(date, -1); render(); } }, "‹"),
-    h("button", { class: "text", onClick: () => { ui.date = today(); render(); } }, dateLabel(date)),
+    h("input", { type: "date", class: "grow", value: date, "aria-label": "Diary date", onChange: (e: Event) => {
+      const v = (e.target as HTMLInputElement).value;
+      if (/^\d{4}-\d{2}-\d{2}$/.test(v)) { ui.date = v; render(); }
+    } }),
     h("button", { class: "icon", "aria-label": "Next day", onClick: () => { ui.date = addDays(date, 1); render(); } }, "›")));
+
+  if (date !== today()) out.push(h("button", { class: "text", onClick: () => { ui.date = today(); render(); } }, "Back to today"));
 
   const target = store.targetFor(date)?.goal;
   const all = store.entries(date), sum = total(all);
@@ -350,7 +357,7 @@ function diaryView() {
     h("span", { class: "muted" }, `${fmt(ex.reduce((s, x) => s + x.kcal, 0))} kcal burned`)));
   for (const x of ex) {
     exCard.append(h("div", { class: "item" }, h("span", { class: "grow" }, x.name), h("span", null, `${fmt(x.kcal)} kcal`),
-      h("button", { class: "danger icon", "aria-label": `Delete ${x.name}`, onClick: () => { store.deleteExercise(x.id); afterChange(); } }, "✕")));
+      h("button", { class: "danger icon", "aria-label": `Delete ${x.name}`, onClick: () => confirmDelete(`Delete ${x.name}?`, () => store.deleteExercise(x.id)) }, "✕")));
   }
   exCard.append(h("button", { class: "text", onClick: () => addExercise(date) }, "+ Add exercise"));
   out.push(exCard);
@@ -361,6 +368,12 @@ function diaryView() {
     h("button", { class: "text", onClick: () => noteSheet(date, note) }, note ? "Edit note" : "+ Add note")));
   out.push(h("button", { class: "block", onClick: () => shareDiary() }, "Share diary as text"));
   return out;
+}
+
+function confirmDelete(question: string, run: () => void) {
+  sheet(close => [h("h2", null, question),
+    h("div", { class: "row pad" }, h("span", { class: "grow" }), h("button", { onClick: close }, "Keep"),
+      h("button", { class: "danger", onClick: () => { close(); run(); afterChange(); } }, "Delete"))]);
 }
 
 function noteSheet(date: string, current: string) {
@@ -856,6 +869,8 @@ function macroSheet(title: string, start: Macros | null, onSave: (g: Macros) => 
 
 // ---------- Progress ----------
 
+const RECENT_WEIGHINS = 10;
+
 function progressView() {
   const out: Node[] = [h("h1", null, "Progress")];
   const weights = store.weights();
@@ -876,10 +891,14 @@ function progressView() {
     h("button", { onClick: () => compareSheet() }, "Compare")));
   const card = h("div", { class: "card" }, h("h2", null, "History"));
   if (!weights.length) card.append(h("p", { class: "muted" }, "No weigh-ins yet."));
-  for (const [d, kg] of weights.slice(0, 30)) {
-    card.append(h("div", { class: "item" }, h("span", { class: "grow" }, dateLabel(d)), h("span", null, `${fmt1(kg)} kg`),
+  const row = ([d, kg]: (typeof weights)[number]) =>h("div", { class: "item" }, h("span", { class: "grow" }, dateLabel(d)), h("span", null, `${fmt1(kg)} kg`),
       h("button", { class: "text", onClick: () => photoSheet(d) }, store.hasPhoto(d) ? "Photo" : "+ Photo"),
-      h("button", { class: "danger icon", "aria-label": `Delete weight of ${d}`, onClick: () => { store.setWeight(d, null); afterChange(); } }, "✕")));
+      h("button", { class: "danger icon", "aria-label": `Delete weight of ${d}`, onClick: () =>
+        confirmDelete(`Delete the weigh-in for ${dateLabel(d)}${store.hasPhoto(d) ? " and its photo" : ""}?`, () => store.setWeight(d, null)) }, "✕"));
+  card.append(...weights.slice(0, RECENT_WEIGHINS).map(row));
+  if (weights.length > RECENT_WEIGHINS) {
+    const more: HTMLElement = h("button", { class: "text block", onClick: () => { more.replaceWith(...weights.slice(RECENT_WEIGHINS).map(row)); } }, `Show all ${weights.length}`);
+    card.append(more);
   }
   out.push(card);
   return out;
@@ -1210,9 +1229,12 @@ function moreView() {
       h("button", { class: "grow", onClick: () => saveFile(`leanledger-weights-${today()}.csv`, weightsCsv(store.weights()), "text/csv") }, "Weights CSV")),
     safety && h("div", { class: "pad" }, h("button", { class: "block", onClick: () => undoRestore() }, "Undo last restore"))));
 
+  out.push(h("div", { class: "card row between" }, h("span", { class: "grow" }, "Changelog"),
+    h("button", { onClick: () => legalSheet("What's new", changelogMd) }, "What's new")));
+
   if (/Android/i.test(navigator.userAgent)) {
     out.push(h("div", { class: "card row between" }, h("span", { class: "grow" }, "Android app"),
-      h("a", { class: "btn", href: "./LeanLedger.apk", download: "LeanLedger.apk" }, "Download APK")));
+      h("a", { class: "btn", href: "https://github.com/KristianPol/Lean-Ledger-Calorie-Counter-/releases/latest", target: "_blank", rel: "noopener" }, "Get APK")));
   }
 
   out.push(h("div", { class: "card" }, h("h2", null, "Install on iPhone"),
@@ -1366,12 +1388,34 @@ function render() {
   root().replaceChildren(...view, bar);
 }
 
+/** Swipe left or right in the diary to change the day. */
+function swipeDays() {
+  let from: { x: number; y: number } | null = null;
+  document.addEventListener("touchstart", e => {
+    const { clientX: x, clientY: y } = e.touches[0];
+    // Edges belong to the iPhone back gesture. Sheets, fields and the tab bar keep their own touches.
+    const own = (e.target as Element).closest(".scrim, .tabs, input, select, textarea");
+    from = ui.tab === "diary" && e.touches.length === 1 && !own && x > SWIPE_EDGE && x < innerWidth - SWIPE_EDGE ? { x, y } : null;
+  }, { passive: true });
+  document.addEventListener("touchcancel", () => { from = null; });
+  document.addEventListener("touchend", e => {
+    if (!from) return;
+    const t = e.changedTouches[0], step = swipeStep(t.clientX - from.x, t.clientY - from.y, SWIPE_MIN);
+    from = null;
+    if (!step) return;
+    e.preventDefault(); // no tap on the row under the finger
+    ui.date = addDays(ui.date, step); render();
+  });
+}
+const SWIPE_EDGE = 30, SWIPE_MIN = 96;
+
 async function start() {
   backend = await new IdbBackend().open();
   store = await Store.open(backend);
   keepHistory();
   try { persisted = (await navigator.storage?.persist?.()) ?? null; } catch { persisted = null; }
   render();
+  swipeDays();
   let seenDay = today();
   // After midnight, leave an old diary day behind.
   const newDay = () => { if (seenDay !== today()) ui.date = seenDay = today(); };

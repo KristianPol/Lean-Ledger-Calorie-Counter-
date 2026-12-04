@@ -5,17 +5,18 @@ import android.os.Bundle
 import android.widget.ScrollView
 import androidx.appcompat.app.AppCompatActivity
 
-/** Shows one of the policy files from the assets. They are plain Markdown, so only the markers are removed. */
+/** Shows one of the policy files, or the changelog, from the assets. They are plain Markdown, so only the markers are removed. */
 class LegalActivity : AppCompatActivity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         val file = intent.getStringExtra(FILE).orEmpty()
-        val body = if (file in FILES.map { it.second }) assets.open(file).bufferedReader().use { it.readText() } else ""
+        val body = if (file == CHANGELOG || file in FILES.map { it.second }) assets.open(file).bufferedReader().use { it.readText() } else ""
         val box = column(R.dimen.space_l).apply {
             for (line in body.lines()) when {
                 line.startsWith("# ") -> addView(title(line.drop(2)), spaced(top = R.dimen.space_s))
                 line.startsWith("## ") -> addView(heading(line.drop(3)), spaced(top = R.dimen.space_m))
                 line.isBlank() -> {}
+                line.startsWith("- ") -> addView(text("• " + line.drop(2).replace("**", "").replace("`", "")), spaced(top = R.dimen.space_xs))
                 else -> addView(text(line.replace("**", "").replace("`", "")), spaced(top = R.dimen.space_xs))
             }
             padForSystemBars()
@@ -25,6 +26,7 @@ class LegalActivity : AppCompatActivity() {
 
     companion object {
         const val FILE = "file"
+        const val CHANGELOG = "CHANGELOG.md"
         val FILES = listOf(
             "Privacy policy" to "PRIVACY.md",
             "Terms and health disclaimer" to "TERMS.md",

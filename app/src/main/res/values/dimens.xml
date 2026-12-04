@@ -4,6 +4,7 @@
     <dimen name="space_m">16dp</dimen>
     <dimen name="space_l">24dp</dimen>
     <dimen name="touch">48dp</dimen>
+    <dimen name="swipe">96dp</dimen>
     <dimen name="row">56dp</dimen>
     <dimen name="corner">8dp</dimen>
     <dimen name="corner_xl">28dp</dimen>

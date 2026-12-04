@@ -7,12 +7,15 @@ import android.health.connect.HealthPermissions
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Bundle
+import android.view.GestureDetector
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
@@ -21,6 +24,7 @@ import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.widget.doAfterTextChanged
 import com.google.android.material.bottomnavigation.BottomNavigationView
+import com.google.android.material.datepicker.MaterialDatePicker
 import android.text.InputType
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
@@ -36,6 +40,10 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import com.google.android.material.R as MaterialR
+
+private const val DATE_PICKER = "date"
+private const val DAY_MS = 86_400_000L
+private const val RECENT_WEIGHINS = 10
 
 class MainActivity : AppCompatActivity() {
     lateinit var store: Store
@@ -67,6 +75,53 @@ class MainActivity : AppCompatActivity() {
     private val saveCsv = registerForActivityResult(CreateDocument("text/csv")) { uri -> uri?.let(::exportCsv) }
     private val pickBackup = registerForActivityResult(OpenDocument()) { uri -> uri?.let(::confirmRestore) }
 
+    /** Back leaves another tab for Home before it leaves the app. */
+    private val backToHome = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() {
+            tabs.selectedItemId = R.id.tab_dashboard
+        }
+    }
+
+    private val swipes by lazy {
+        GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onFling(e1: MotionEvent?, e2: MotionEvent, vx: Float, vy: Float): Boolean {
+                if (e1 == null || tabs.selectedItemId != R.id.tab_diary) return false
+                // Only swipes that start above the bottom bar.
+                val bar = IntArray(2).also(tabs::getLocationOnScreen)
+                if (e1.rawY >= bar[1]) return false
+                val step = swipeStep(e2.x - e1.x, e2.y - e1.y, px(R.dimen.swipe).toFloat())
+                if (step == 0) return false
+                date = date.plusDays(step.toLong())
+                page.post { render() }
+                return true
+            }
+        })
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (!swipes.onTouchEvent(event)) return super.dispatchTouchEvent(event)
+        // A swipe must not also tap the row under the finger.
+        val cancel = MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
+        super.dispatchTouchEvent(cancel)
+        cancel.recycle()
+        return true
+    }
+
+    // MaterialDatePicker works in UTC midnights.
+    private fun onDatePicked(picker: MaterialDatePicker<Long>) {
+        picker.addOnPositiveButtonClickListener {
+            date = LocalDate.ofEpochDay(Math.floorDiv(it, DAY_MS))
+            render()
+        }
+    }
+
+    private fun pickDate() {
+        if (supportFragmentManager.findFragmentByTag(DATE_PICKER) != null) return
+        val picker = MaterialDatePicker.Builder.datePicker().setSelection(date.toEpochDay() * DAY_MS).build()
+        onDatePicked(picker)
+        picker.show(supportFragmentManager, DATE_PICKER)
+    }
+
     private fun connectSteps() {
         if (hasHealthConnect) askForSteps.launch(HealthPermissions.READ_STEPS)
     }
@@ -83,6 +138,10 @@ class MainActivity : AppCompatActivity() {
         page = findViewById(R.id.page)
         tabs = findViewById(R.id.tabs)
         state?.getInt("tab")?.let { tabs.selectedItemId = it }
+        onBackPressedDispatcher.addCallback(this, backToHome)
+        // A date picker restored after a rotation has lost its listener.
+        @Suppress("UNCHECKED_CAST")
+        (supportFragmentManager.findFragmentByTag(DATE_PICKER) as? MaterialDatePicker<Long>)?.let(::onDatePicked)
         tabs.setOnItemSelectedListener {
             if (it.itemId == R.id.tab_add) {
                 // The centre button opens a menu and keeps the current tab selected.
@@ -131,6 +190,7 @@ class MainActivity : AppCompatActivity() {
     fun render() {
         if (store.keepHistory()) toast("Your trend adjustment was removed, because the burn calculation changed.")
         page.removeAllViews()
+        backToHome.isEnabled = tabs.selectedItemId != R.id.tab_dashboard
         when (tabs.selectedItemId) {
             R.id.tab_diary -> diaryTab()
             R.id.tab_progress -> progressTab()
@@ -242,7 +302,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** Monday to Sunday of this week: a filled circle with a check for each day with food logged. */
+    /** Monday to Sunday of this week: a filled circle with a check for each day with food logged. Tap opens the day. */
     private fun weekRow(logged: Set<String>, today: LocalDate): LinearLayout {
         val row = hrow()
         val monday = today.minusDays(today.dayOfWeek.value - 1L)
@@ -255,6 +315,14 @@ class MainActivity : AppCompatActivity() {
                 gravity = android.view.Gravity.CENTER_HORIZONTAL
                 contentDescription = "$name, ${if (done) "logged" else "not logged"}"
                 isFocusable = true
+                val ripple = android.util.TypedValue()
+                theme.resolveAttribute(android.R.attr.selectableItemBackground, ripple, true)
+                foreground = getDrawable(ripple.resourceId)
+                setOnClickListener {
+                    // Selecting the tab resets the diary to today, so the day is set after it.
+                    tabs.selectedItemId = R.id.tab_diary
+                    date = day
+                }
                 addView(text(name.take(1), MaterialR.attr.textAppearanceTitleSmall).apply {
                     if (day == today) setTextColor(themeColor(this, androidx.appcompat.R.attr.colorPrimary))
                     importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -365,13 +433,13 @@ class MainActivity : AppCompatActivity() {
 
         page.addView(hrow(
             iconButton(R.drawable.ic_prev, "Previous day") { date = date.minusDays(1); render() } to wrap(),
-            heading(
-                when (date) {
-                    LocalDate.now() -> "Today"
-                    LocalDate.now().minusDays(1) -> "Yesterday"
-                    else -> date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
-                },
-            ).centered() to weighted(),
+            when (date) {
+                LocalDate.now() -> "Today"
+                LocalDate.now().minusDays(1) -> "Yesterday"
+                else -> date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
+            }.let { label ->
+                link(label, "$label. Choose a date") { pickDate() }.apply { gravity = android.view.Gravity.CENTER }
+            } to weighted(),
             iconButton(R.drawable.ic_next, "Next day") { date = date.plusDays(1); render() } to wrap(),
         ), spaced(R.dimen.space_s))
 
@@ -403,8 +471,6 @@ class MainActivity : AppCompatActivity() {
                 box.addView(hrow(*parts.toTypedArray()), spaced(top = R.dimen.space_s))
             }
         }
-
-        card(page) { breakdownCard(it, date, eaten) }
 
         for (meal in MEALS) {
             val items = day.filter { it.meal == meal }
@@ -449,6 +515,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        card(page) { breakdownCard(it, date, eaten) }
         card(page) { waterCard(it, date.toString()) }
         card(page) { diaryWorkoutCard(it, date.toString()) }
         card(page) { noteCard(it, date.toString()) }
@@ -604,10 +671,21 @@ class MainActivity : AppCompatActivity() {
         card(page) { photoCompareCard(it) }
         if (history.isNotEmpty()) card(page) { box ->
             box.addView(heading("Entries"))
-            for ((day, kg) in history) {
-                val hasPhoto = store.photo(day).exists()
-                box.addView(listRow(day, if (hasPhoto) "Has a photo" else null, "${kg.show()} kg") { weightEntry(day, kg) }, spaced())
-                box.addView(divider())
+            val rows = column().apply { setPadding(0, 0, 0, 0) }
+            fun fill(shown: List<Pair<String, Double>>) {
+                rows.removeAllViews()
+                for ((day, kg) in shown) {
+                    val hasPhoto = store.photo(day).exists()
+                    rows.addView(listRow(day, if (hasPhoto) "Has a photo" else null, "${kg.show()} kg") { weightEntry(day, kg) }, spaced())
+                    rows.addView(divider())
+                }
+            }
+            fill(history.take(RECENT_WEIGHINS))
+            box.addView(rows, spaced())
+            if (history.size > RECENT_WEIGHINS) {
+                lateinit var more: View
+                more = link("Show all ${history.size}") { fill(history); more.visibility = View.GONE }
+                box.addView(more, spaced())
             }
         }
     }
@@ -735,18 +813,12 @@ class MainActivity : AppCompatActivity() {
         card(page) { box -> remindersCard(box) }
         card(page) { box ->
             box.addView(heading("Targets by weekday"))
-            box.addView(muted("Tap a day to give it different targets. The quiz does not change these."))
-            for (day in DayOfWeek.values()) {
-                val own = store.weekdayGoal(day.value)
-                val name = day.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
-                box.addView(listRow(name, own?.let(::describe) ?: "Uses daily targets", if (own == null) "" else "Custom") {
-                    editGoal(
-                        "$name targets", own ?: store.goal,
-                        onReset = if (own == null) null else ({ store.setWeekdayGoal(day.value, null); render() }),
-                    ) { store.setWeekdayGoal(day.value, it) }
-                }, spaced())
-                box.addView(divider())
-            }
+            val custom = DayOfWeek.values().filter { store.weekdayGoal(it.value) != null }
+            box.addView(muted(
+                if (custom.isEmpty()) "Every day uses the daily targets."
+                else "Custom: " + custom.joinToString { it.getDisplayName(TextStyle.FULL, Locale.ENGLISH) },
+            ), spaced(top = R.dimen.space_xs))
+            box.addView(outlined("Edit weekday targets") { weekdayTargets() }, spaced(top = R.dimen.space_s))
         }
         card(page) { box ->
             backupCard(
@@ -767,6 +839,28 @@ class MainActivity : AppCompatActivity() {
                     "Food data: Open Food Facts (openfoodfacts.org), ODbL. Entries are community-made, so check them.",
             ), spaced(top = R.dimen.space_s))
         }
+    }
+
+    private fun weekdayTargets() {
+        val screen = screen("Targets by weekday")
+        fun fill() {
+            screen.body.removeAllViews()
+            card(screen.body) { box ->
+                box.addView(muted("Tap a day to give it different targets. The quiz does not change these."))
+                for (day in DayOfWeek.values()) {
+                    val own = store.weekdayGoal(day.value)
+                    val name = day.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
+                    box.addView(listRow(name, own?.let(::describe) ?: "Uses daily targets", if (own == null) "" else "Custom") {
+                        editGoal(
+                            "$name targets", own ?: store.goal,
+                            onReset = if (own == null) null else ({ store.setWeekdayGoal(day.value, null); render(); fill() }),
+                        ) { store.setWeekdayGoal(day.value, it); fill() }
+                    }, spaced())
+                    box.addView(divider())
+                }
+            }
+        }
+        fill()
     }
 
     /** Each meal gets a percent of the day's calorie target. The shares may not add up to more than 100. */
