@@ -174,7 +174,7 @@ function nutritionSheet(date: string) {
 function macroBar(label: string, got: number, goal: number, color: string) {
   const pct = goal > 0 ? Math.min(100, (got / goal) * 100) : 0;
   const fill = h("i", { vars: { width: `${pct}%`, background: color } });
-  return h("div", null, h("div", { class: "small" }, `${label} ${fmt(got)} / ${fmt(goal)} g`), h("div", { class: "bar" }, fill));
+  return h("div", null, h("div", { class: "small macro-label" }, h("span", null, label), h("span", { class: "muted" }, `${fmt(got)} / ${fmt(goal)} g`)), h("div", { class: "bar" }, fill));
 }
 
 // ---------- Home ----------

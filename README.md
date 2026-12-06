@@ -2,6 +2,28 @@
 
 LeanLedger is a private calorie and macro tracker. It runs as a native Android app and as a web app for iPhone. All data stays on your phone. There are no accounts, no server, no ads and no analytics.
 
+## Screenshots
+
+Android app:
+
+<p>
+  <img src="docs/android-home.png" width="180" alt="Home: calories left, ring and energy breakdown">
+  <img src="docs/android-diary.png" width="180" alt="Diary with running balance per food">
+  <img src="docs/android-log.png" width="180" alt="Log food: search, scan a barcode, quick add">
+  <img src="docs/android-progress.png" width="180" alt="Progress: weight trend and workout log">
+  <img src="docs/android-home-dark.png" width="180" alt="Home in dark mode">
+  <img src="docs/android-demo.gif" width="180" alt="Logging a food and watching the balance update">
+</p>
+
+Web app (iPhone and other browsers), with demo data:
+
+<p>
+  <img src="docs/home.png" width="180" alt="Web home">
+  <img src="docs/diary.png" width="180" alt="Web diary">
+  <img src="docs/home-dark.png" width="180" alt="Web home in dark mode">
+  <img src="docs/tour.gif" width="180" alt="Tour of the web tabs">
+</p>
+
 ## What it does
 
 **Targets**

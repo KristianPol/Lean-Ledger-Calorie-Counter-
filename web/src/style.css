@@ -42,6 +42,9 @@ label { display: block; font-size: 14px; color: var(--muted); margin: 10px 0 4px
 .bar > i { display: block; height: 100%; border-radius: 6px; background: var(--primary); }
 .ring { display: block; margin: 0 auto; }
 .ring text { fill: var(--text); text-anchor: middle; }
+.macro-label { display: flex; flex-direction: column; margin-bottom: 6px; white-space: nowrap; }
+.macro-label .muted { font-size: 13px; }
+.row + button.block { margin-top: 12px; }
 .macros { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
 .tabs { position: fixed; left: 0; right: 0; bottom: 0; background: var(--sc); border-top: 0; display: flex; padding-bottom: env(safe-area-inset-bottom); }
 .tabs button { flex: 1; border-radius: 0; background: none; color: var(--muted); font-size: 12px; min-height: 56px; padding: 6px 2px; }
