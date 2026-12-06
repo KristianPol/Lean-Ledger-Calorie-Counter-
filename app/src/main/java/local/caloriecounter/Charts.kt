@@ -4,6 +4,7 @@ import kotlin.math.sin
 import kotlin.math.cos
 import kotlin.math.PI
 import android.graphics.Path
+import android.graphics.RectF
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -38,7 +39,7 @@ class DonutView(context: Context, private val parts: List<Pair<Float, Int>>) : V
     }
 }
 
-/** The wavy calorie ring, coloured by macro. [slices] are end points (parts of the ring) and colours, in order. */
+/** The calorie ring, coloured by macro. [slices] are end points (parts of the ring) and colours, in order. */
 class MacroRingView(context: Context, private val slices: List<Pair<Float, Int>>) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -46,11 +47,10 @@ class MacroRingView(context: Context, private val slices: List<Pair<Float, Int>>
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
-    private val wave = resources.getDimension(R.dimen.ring_wave) * 0.7f
-
     override fun onDraw(canvas: Canvas) {
         val centre = width / 2f
-        val radius = centre - paint.strokeWidth / 2 - wave
+        val radius = centre - paint.strokeWidth / 2
+        val box = RectF(centre - radius, centre - radius, centre + radius, centre + radius)
         paint.color = context.getColor(R.color.track)
         canvas.drawCircle(centre, centre, radius, paint)
         // Longest first: each shorter slice is drawn over it, which leaves rounded joins without gaps.
@@ -58,16 +58,7 @@ class MacroRingView(context: Context, private val slices: List<Pair<Float, Int>>
         val visible = slices.filter { (end, _) -> (end > drawn + 0.001f).also { if (it) drawn = end } }
         for ((end, color) in visible.asReversed()) {
             paint.color = color
-            val path = Path()
-            val steps = maxOf(2, (end * 180).toInt())
-            for (i in 0..steps) {
-                val t = i.toFloat() / steps * end.coerceAtMost(0.9995f) * 2 * PI.toFloat()
-                val r = radius + wave * sin(t * 16)
-                val x = centre + r * sin(t)
-                val y = centre - r * cos(t)
-                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
-            }
-            canvas.drawPath(path, paint)
+            canvas.drawArc(box, -90f, end.coerceAtMost(0.9995f) * 360f, false, paint)
         }
     }
 }
@@ -95,7 +86,7 @@ class WaterView(context: Context, private val ml: Int, private val goal: Int, pr
     }
 
     private fun drawPool(canvas: Canvas) {
-        val corner = 24 * density
+        val corner = 8 * density
         val shape = Path().apply { addRoundRect(0f, 0f, width.toFloat(), height.toFloat(), corner, corner, Path.Direction.CW) }
         canvas.clipPath(shape)
         canvas.drawPaint(empty)

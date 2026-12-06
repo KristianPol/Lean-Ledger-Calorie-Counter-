@@ -674,8 +674,6 @@ private fun MainActivity.goalShare(box: LinearLayout, m: Macros, goal: Macros) {
                 progress = percent.coerceIn(0, 100)
                 setIndicatorColor(getColor(color))
                 trackColor = getColor(R.color.track)
-                waveAmplitude = px(R.dimen.bar_wave)
-                setWavelength(px(R.dimen.bar_wavelength))
                 trackThickness = px(R.dimen.bar)
                 contentDescription = name
             }, spaced())

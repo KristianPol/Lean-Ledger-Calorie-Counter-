@@ -1,5 +1,5 @@
 <resources>
-    <style name="AppTheme" parent="Theme.Material3Expressive.DayNight.NoActionBar">
+    <style name="AppTheme" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="colorPrimary">@color/primary</item>
         <item name="colorOnPrimary">@color/on_primary</item>
         <item name="colorPrimaryContainer">@color/container</item>
@@ -18,9 +18,10 @@
         <item name="colorSurfaceContainerHigh">@color/surface_container_high</item>
         <item name="colorSurfaceContainerHighest">@color/track</item>
         <item name="colorOutline">@color/outline</item>
-        <item name="chipStyle">@style/ExpressiveChip</item>
-        <item name="materialSwitchStyle">@style/ExpressiveSwitch</item>
-        <item name="textInputOutlinedStyle">@style/ExpressiveField</item>
+        <item name="colorError">@color/overdraft</item>
+        <item name="chipStyle">@style/LedgerChip</item>
+        <item name="materialSwitchStyle">@style/LedgerSwitch</item>
+        <item name="textInputOutlinedStyle">@style/LedgerField</item>
         <item name="android:windowBackground">@color/background</item>
         <item name="android:statusBarColor">@color/background</item>
         <item name="android:navigationBarColor">@color/surface_container</item>
@@ -28,8 +29,8 @@
         <item name="android:windowLightNavigationBar">@bool/light_bars</item>
     </style>
 
-    <!-- Fully rounded chips, filled with the tertiary colour when chosen. -->
-    <style name="ExpressiveChip" parent="Widget.Material3.Chip.Filter">
+    <!-- Fully rounded chips, filled with the primary tint when chosen. -->
+    <style name="LedgerChip" parent="Widget.Material3.Chip.Filter">
         <item name="shapeAppearanceOverlay">@style/ShapeFullRounded</item>
         <item name="chipBackgroundColor">@color/chip_background</item>
         <item name="android:textColor">@color/chip_text</item>
@@ -43,32 +44,26 @@
         <item name="cornerSize">50%</item>
     </style>
 
-    <!-- A check mark in the thumb when on, as in Expressive. -->
-    <style name="ExpressiveSwitch" parent="Widget.Material3.CompoundButton.MaterialSwitch">
+    <!-- A check mark in the thumb when on. -->
+    <style name="LedgerSwitch" parent="Widget.Material3.CompoundButton.MaterialSwitch">
         <item name="thumbIcon">@drawable/ic_check</item>
         <item name="thumbIconTint">@color/on_container</item>
     </style>
 
-    <style name="ExpressiveField" parent="Widget.Material3.TextInputLayout.OutlinedBox">
-        <item name="boxCornerRadiusTopStart">16dp</item>
-        <item name="boxCornerRadiusTopEnd">16dp</item>
-        <item name="boxCornerRadiusBottomStart">16dp</item>
-        <item name="boxCornerRadiusBottomEnd">16dp</item>
+    <style name="LedgerField" parent="Widget.Material3.TextInputLayout.OutlinedBox">
+        <item name="boxCornerRadiusTopStart">8dp</item>
+        <item name="boxCornerRadiusTopEnd">8dp</item>
+        <item name="boxCornerRadiusBottomStart">8dp</item>
+        <item name="boxCornerRadiusBottomEnd">8dp</item>
     </style>
 
-    <style name="Card" parent="Widget.Material3.CardView.Filled">
-        <item name="android:layout_width">match_parent</item>
-        <item name="android:layout_height">wrap_content</item>
-        <item name="android:layout_marginBottom">@dimen/space_m</item>
-        <item name="cardBackgroundColor">@color/surface_container</item>
-        <item name="cardCornerRadius">@dimen/corner_xl</item>
-    </style>
-
+    <!-- A section of a screen: a rule above, no fill. -->
     <style name="CardBody">
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">wrap_content</item>
         <item name="android:orientation">vertical</item>
-        <item name="android:padding">@dimen/space_m</item>
+        <item name="android:paddingTop">@dimen/space_m</item>
+        <item name="android:paddingBottom">@dimen/space_m</item>
     </style>
 
     <style name="Choice">

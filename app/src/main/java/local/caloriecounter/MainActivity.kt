@@ -225,45 +225,36 @@ class MainActivity : AppCompatActivity() {
         page.addView(muted(
             if (days == 0) "Log a food to start a streak."
             else "Logging streak: $days ${if (days == 1) "day" else "days"}",
-        ), spaced(R.dimen.space_m))
+        ).apply { if (days > 0) setTextColor(themeColor(this, MaterialR.attr.colorTertiary)) }, spaced(R.dimen.space_m))
 
         updateBanner()?.let { banner -> card(page) { banner(it) } }
 
         card(page) { box ->
-            box.addView(heading("Calories"))
-            box.addView(muted(if (calculated) "Today's target − food. The target goes higher on very active days." else "Goal − food + burned"))
             if (goal == null) {
+                box.addView(heading("Calories"))
                 box.addView(text("${eaten.kcal.whole()} kcal eaten"), spaced(top = R.dimen.space_m))
                 box.addView(button("Set your targets") { startQuiz() }, spaced(top = R.dimen.space_s))
                 return@card
             }
             val budget = goal.kcal + added
             val left = budget - eaten.kcal
-            val side = px(R.dimen.ring)
-            val ring = FrameLayout(this).apply {
-                val colors = listOf(R.color.protein, R.color.carbs, R.color.fat, R.color.primary).map { getColor(it) }
-                addView(MacroRingView(context, ringStops(eaten, budget).zip(colors)).apply {
-                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                }, FrameLayout.LayoutParams(side, side))
-                addView(text("${abs(left).whole()}\n${if (left >= 0) "Remaining" else "Over"}",
-                    MaterialR.attr.textAppearanceTitleLarge).centered().apply {
-                    if (left < 0) setTextColor(themeColor(this, androidx.appcompat.R.attr.colorError))
-                }, FrameLayout.LayoutParams(side, side))
-            }
             val numbers = column(R.dimen.space_xs).apply {
-                listOfNotNull(
-                    (if (calculated) "Target" else "Goal") to goal.kcal, "Food" to eaten.kcal,
-                    if (calculated) null else "Burned" to added,
-                ).forEachIndexed { i, (label, value) ->
-                    addView(muted(label), spaced(top = if (i == 0) null else R.dimen.space_s))
-                    addView(heading(value.whole()))
-                }
+                setPadding(0, 0, 0, 0)
+                addView(balanceNumber(left, today.toString()))
+                addView(muted(if (left >= 0) "kcal left" else "kcal over"))
+                addView(muted(equation(if (calculated) "Target" else "Goal", goal.kcal, eaten.kcal, added)),
+                    spaced(top = R.dimen.space_s))
             }
-            box.addView(hrow(ring to wrap(), numbers to weighted().apply { marginStart = px(R.dimen.space_l) }),
-                spaced(top = R.dimen.space_m))
+            val side = px(R.dimen.ring)
+            val colors = listOf(R.color.protein, R.color.carbs, R.color.fat, R.color.primary).map { getColor(it) }
+            val ring = MacroRingView(this, ringStops(eaten, budget).zip(colors)).apply {
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+            box.addView(hrow(numbers to weighted(), ring to LinearLayout.LayoutParams(side, side)))
             val details = { dayNutrition(todayEntries, goal) }
             (box.parent as View).setOnClickListener { details() }
             box.addView(link("Macros, vitamins and more") { details() }, spaced(top = R.dimen.space_s))
+            if (calculated) box.addView(muted("The target goes higher on very active days."))
         }
 
         card(page) { breakdownCard(it, today, eaten) }
@@ -406,10 +397,6 @@ class MainActivity : AppCompatActivity() {
             indicatorInset = 0
             trackThickness = px(width)
             trackColor = getColor(R.color.track)
-            // Expressive wavy progress. The gap keeps the track clear of the moving end.
-            waveAmplitude = px(R.dimen.ring_wave)
-            setWavelength(px(R.dimen.ring_wavelength))
-            indicatorTrackGapSize = px(R.dimen.space_xs)
             setIndicatorColor(
                 if (value > goal) themeColor(this, androidx.appcompat.R.attr.colorError) else getColor(color),
             )
@@ -443,34 +430,26 @@ class MainActivity : AppCompatActivity() {
             iconButton(R.drawable.ic_next, "Next day") { date = date.plusDays(1); render() } to wrap(),
         ), spaced(R.dimen.space_s))
 
+        val key = date.toString()
+        val added = if (calculated) 0.0 else store.addedCalories(key)
         card(page) { box ->
-            box.addView(heading("Calories remaining"))
-            if (goal == null) box.addView(muted("Set targets in More to see what remains."))
-            else {
-                val added = if (calculated) 0.0 else store.addedCalories(date.toString())
-                val left = goal.kcal - eaten.kcal + added
-                fun term(value: String, label: String) = column(R.dimen.space_xs).apply {
-                    setPadding(0, 0, 0, 0)
-                    addView(text(value, MaterialR.attr.textAppearanceTitleMedium).centered(), spaced())
-                    addView(muted(label).centered(), spaced())
-                }
-                val result = term(left.whole(), "Left")
-                if (left < 0) (result.getChildAt(0) as android.widget.TextView)
-                    .setTextColor(themeColor(result, androidx.appcompat.R.attr.colorError))
-                val parts = mutableListOf<Pair<View, LinearLayout.LayoutParams>>(
-                    term(goal.kcal.whole(), if (calculated) "Target" else "Goal") to weighted(),
-                    text("−") to wrap(),
-                    term(eaten.kcal.whole(), "Food") to weighted(),
-                )
-                if (!calculated) {
-                    parts.add(text("+") to wrap())
-                    parts.add(term(added.whole(), "Burned") to weighted())
-                }
-                parts.add(text("=") to wrap())
-                parts.add(result to weighted())
-                box.addView(hrow(*parts.toTypedArray()), spaced(top = R.dimen.space_s))
+            if (goal == null) {
+                box.addView(heading("Calories left"))
+                box.addView(muted("Set targets in More to see what remains."))
+                return@card
             }
+            val left = goal.kcal - eaten.kcal + added
+            box.addView(balanceNumber(left, key))
+            box.addView(muted(if (left >= 0) "kcal left" else "kcal over"))
+            box.addView(muted(equation(if (calculated) "Target" else "Goal", goal.kcal, eaten.kcal, added)),
+                spaced(top = R.dimen.space_s))
+            if (day.isNotEmpty()) box.addView(muted("Each food shows its kcal, then what was left after it."),
+                spaced(top = R.dimen.space_xs))
         }
+
+        // Running balance: the day's budget minus each food in turn, meal by meal.
+        var running = if (goal == null) null else goal.kcal + added
+        val seen = LedgerMotion.seen(key, day.map { it.id })
 
         for (meal in MEALS) {
             val items = day.filter { it.meal == meal }
@@ -483,6 +462,16 @@ class MainActivity : AppCompatActivity() {
                     items.isEmpty() -> ""
                     else -> total(items).kcal.whole()
                 }
+                if (items.isEmpty()) {
+                    // An empty meal is one row: its name, what it may hold, and the two ways to fill it.
+                    val row = hrow(heading(meal) to weighted())
+                    if (shown.isNotEmpty()) row.addView(muted(shown), wrap().apply { marginEnd = px(R.dimen.space_s) })
+                    row.addView(link("Copy meal", "Copy an earlier meal to $meal") { copyMeal(date.toString(), meal, page) }
+                        .apply { setPadding(0, paddingTop, px(R.dimen.space_s), paddingBottom) }, wrap())
+                    row.addView(link("+ Add food", "Add food to $meal") { addMenu(diaryTarget(date.toString(), meal)) }, wrap())
+                    box.addView(row, spaced())
+                    return@card
+                }
                 box.addView(hrow(
                     heading(meal) to weighted(),
                     heading(shown).apply {
@@ -493,10 +482,11 @@ class MainActivity : AppCompatActivity() {
                 for (e in items) {
                     box.addView(divider())
                     val detail = e.grams?.let { "${it.show()} g · " } ?: ""
-                    box.addView(listRow(
+                    running = running?.minus(e.macros.kcal)
+                    box.addView(ledgerRow(
                         e.name,
                         "${detail}${if (store.netCarbs) "Net C" else "C"} ${e.carbsShown(store.netCarbs).whole()} · F ${e.macros.fat.whole()} · P ${e.macros.protein.whole()}",
-                        e.macros.kcal.whole(),
+                        e.macros.kcal.whole(), running, fresh = e.id in seen,
                     ) { editEntry(e) }, spaced())
                 }
                 box.addView(divider())

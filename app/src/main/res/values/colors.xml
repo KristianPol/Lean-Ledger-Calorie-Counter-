@@ -1,21 +1,23 @@
 <resources>
+    <!-- Ledger palette: ink, chalk, blue for actions, overdraft red only when over budget, brass for the streak. -->
     <color name="primary">#0062D6</color>
     <color name="on_primary">#FFFFFF</color>
     <color name="container">#DCEBFF</color>
     <color name="on_container">#002E66</color>
-    <color name="background">#F3F5FA</color>
+    <color name="background">#F1F4F0</color>
     <color name="surface">#FFFFFF</color>
-    <color name="on_surface">#16181D</color>
-    <color name="on_surface_variant">#575D6B</color>
-    <color name="outline">#7C8392</color>
-    <color name="track">#E1E4EA</color>
+    <color name="on_surface">#1B2A33</color>
+    <color name="on_surface_variant">#55646D</color>
+    <color name="outline">#7B8A92</color>
+    <color name="track">#D6DDD8</color>
     <color name="carbs">#00897B</color>
-    <color name="fat">#7E3FBF</color>
-    <color name="protein">#B86E00</color>
+    <color name="fat">#8A5A8F</color>
+    <color name="protein">#B7791F</color>
+    <color name="overdraft">#B42A3A</color>
     <bool name="light_bars">true</bool>
-    <color name="surface_container">#E4ECFB</color>
-    <color name="surface_container_high">#D5E2FA</color>
-    <color name="tertiary">#7B3FB3</color>
-    <color name="tertiary_container">#F1DBFF</color>
-    <color name="on_tertiary_container">#2D0050</color>
+    <color name="surface_container">#E6EBE6</color>
+    <color name="surface_container_high">#D9E0DA</color>
+    <color name="tertiary">#8A6A1E</color>
+    <color name="tertiary_container">#F3E6C4</color>
+    <color name="on_tertiary_container">#3A2A00</color>
 </resources>

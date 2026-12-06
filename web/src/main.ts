@@ -82,15 +82,50 @@ function afterChange() { keepHistory(); render(); }
 
 // ---------- shared pieces ----------
 
-/** Progress arc drawn as a wave (Material 3 Expressive). The arc starts at the top and runs clockwise. */
-function wavyArc(frac: number, r: number, amp = 2.2, waves = 16): string {
+/** Progress arc. It starts at the top and runs clockwise. */
+function arc(frac: number, r: number): string {
   if (frac <= 0) return "";
-  const steps = Math.max(2, Math.ceil(frac * 180)), pts: string[] = [];
-  for (let i = 0; i <= steps; i++) {
-    const t = (i / steps) * frac * 2 * Math.PI, rr = r + amp * Math.sin(t * waves);
-    pts.push(`${(90 + rr * Math.sin(t)).toFixed(2)} ${(90 - rr * Math.cos(t)).toFixed(2)}`);
+  const a = frac * 2 * Math.PI;
+  return `M90 ${90 - r} A${r} ${r} 0 ${frac > 0.5 ? 1 : 0} 1 ${(90 + r * Math.sin(a)).toFixed(2)} ${(90 - r * Math.cos(a)).toFixed(2)}`;
+}
+
+/** What is left of a day's budget: the target, plus burned calories when the target is fixed, minus food. */
+function balanceOf(date: string) {
+  const t = store.targetFor(date);
+  if (!t) return null;
+  const burned = t.deficit == null ? store.addedCalories(date) : 0, eaten = total(store.entries(date));
+  return { t, burned, eaten, budget: t.goal.kcal + burned, left: t.goal.kcal + burned - eaten.kcal };
+}
+
+const group = (n: number) => Math.round(n).toLocaleString();
+const equation = (b: NonNullable<ReturnType<typeof balanceOf>>) =>
+  `${b.t.deficit == null ? "Goal" : "Target"} ${group(b.t.goal.kcal)} − Food ${group(b.eaten.kcal)}${b.burned > 0 ? ` + Burned ${group(b.burned)}` : ""}`;
+
+const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+let shownBalance: { key: string; value: number } | null = null;
+
+/** The big number. Rolls from the last value shown for [key]. Red only when over. */
+function balanceNumber(left: number, key: string) {
+  const value = Math.round(left), from = shownBalance?.key === key ? shownBalance.value : null;
+  shownBalance = { key, value };
+  const el = h("div", { class: "balance" + (value < 0 ? " over" : ""), role: "img", "aria-label": `${group(Math.abs(value))} kcal ${value >= 0 ? "left" : "over"}` }, group(Math.abs(value)));
+  if (from != null && from !== value && !calm()) {
+    const start = performance.now(), a = Math.abs(from), z = Math.abs(value);
+    const step = (now: number) => {
+      const t = Math.min(1, (now - start) / 450);
+      el.textContent = group(a + (z - a) * (1 - (1 - t) ** 3));
+      if (t < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
   }
-  return "M" + pts.join(" L");
+  return el;
+}
+
+/** The balance, what it is made of, and optionally the calorie ring. */
+function hero(b: NonNullable<ReturnType<typeof balanceOf>>, key: string, withRing: boolean) {
+  return h("div", { class: "hero" }, h("div", { class: "grow" }, balanceNumber(b.left, key),
+    h("div", { class: "muted" }, b.left >= 0 ? "kcal left" : "kcal over"), h("p", { class: "muted small" }, equation(b))),
+    withRing && ring(b.eaten, b.budget));
 }
 
 function ring(eaten: Macros, target: number) {
@@ -99,13 +134,10 @@ function ring(eaten: Macros, target: number) {
   let drawn = 0;
   const slices = ringStops(eaten, target).map((end, i) => ({ end, color: colors[i] }))
     .filter(s => s.end > drawn + 0.001 && (drawn = s.end, true));
-  return svg("svg", { class: "ring", width: 180, height: 180, viewBox: "0 0 180 180", role: "img", "aria-label": `${fmt(Math.abs(left))} kcal ${left >= 0 ? "left" : "over"}` },
-    svg("circle", { cx: 90, cy: 90, r, fill: "none", stroke: "var(--track)", "stroke-width": 14 }),
+  return svg("svg", { class: "ring", width: 120, height: 120, viewBox: "0 0 180 180", role: "img", "aria-label": `${fmt(Math.abs(left))} kcal ${left >= 0 ? "left" : "over"}` },
+    svg("circle", { cx: 90, cy: 90, r, fill: "none", stroke: "var(--track)", "stroke-width": 16 }),
     // Longest first: each shorter slice is drawn over it, which leaves rounded joins without gaps.
-    ...slices.reverse().map(s => svg("path", { d: wavyArc(Math.min(s.end, 0.9995), r), fill: "none", stroke: s.color, "stroke-width": 14, "stroke-linecap": "round", "stroke-linejoin": "round" })),
-    svg("text", { x: 90, y: 94, "font-size": 30, "font-weight": 700, class: left < 0 ? "over" : "" }, document.createTextNode(fmt(Math.abs(left)))),
-    svg("text", { x: 90, y: 116, "font-size": 13 }, document.createTextNode(left >= 0 ? "kcal left" : "kcal over")),
-  );
+    ...slices.reverse().map(s => svg("path", { d: arc(Math.min(s.end, 0.9995), r), fill: "none", stroke: s.color, "stroke-width": 16, "stroke-linecap": "round" })));
 }
 
 /** Everything known about one day's food: macros against the target, then other nutrients. */
@@ -151,6 +183,7 @@ function homeView() {
   const date = today();
   const target = store.targetFor(date);
   const eaten = total(store.entries(date));
+  const bal = balanceOf(date);
   const out: Node[] = [h("h1", null, "LeanLedger"), weekStrip()];
 
   if (!target) {
@@ -160,8 +193,8 @@ function homeView() {
   } else {
     const g = target.goal;
     const burn = store.addedCalories(date);
-    out.push(h("div", { class: "card tap", onClick: () => nutritionSheet(date) }, ring(eaten, g.kcal),
-      h("p", { class: "muted", style: undefined }, `Eaten ${fmt(eaten.kcal)} of ${fmt(g.kcal)} kcal`),
+    out.push(h("div", { class: "card tap", onClick: () => nutritionSheet(date) }, hero(bal!, date, true),
+      h("div", { class: "pad" }),
       h("div", { class: "macros" }, macroBar("Protein", eaten.protein, g.protein, "var(--protein)"),
         macroBar(store.netCarbs ? "Net carbs" : "Carbs", carbsOf(store.entries(date), store.netCarbs), g.carbs, "var(--carbs)"), macroBar("Fat", eaten.fat, g.fat, "var(--fat)")),
       usesBurn(store.settingsFor(date)) && h("p", { class: "muted small" },
@@ -283,7 +316,7 @@ function weekStrip() {
         onClick: () => { ui.date = day; ui.tab = "diary"; render(); window.scrollTo(0, 0); } },
         h("span", null, name[0]), h("b", { class: done ? "done" : "" }, done ? "✓" : ""));
     })),
-    h("p", { class: "muted small" }, n === 0 ? "Log a food to start a streak." : `Logging streak: ${n} ${n === 1 ? "day" : "days"}`));
+    h("p", { class: n === 0 ? "muted small" : "muted small streak" }, n === 0 ? "Log a food to start a streak." : `Logging streak: ${n} ${n === 1 ? "day" : "days"}`));
 }
 
 function fastCard() {
@@ -315,35 +348,70 @@ function fastCard() {
 
 // ---------- Diary ----------
 
+/** The day as words ("Today", "Yesterday", "Tue, 1 Dec"). Tapping it opens the phone's own date picker. */
+function datePicker(date: string) {
+  const input = h("input", { type: "date", class: "hidden-date", value: date, tabindex: "-1", "aria-hidden": "true", onChange: (e: Event) => {
+    const v = (e.target as HTMLInputElement).value;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(v)) { ui.date = v; render(); }
+  } }) as HTMLInputElement;
+  return h("div", { class: "grow datebox" }, h("button", { class: "text block", "aria-label": `${dateLabel(date)}. Choose a date`,
+    onClick: () => { try { input.showPicker(); } catch { input.focus(); input.click(); } } }, dateLabel(date)), input);
+}
+
+let lastFoods: { key: string; ids: Set<unknown> } | null = null;
+
+/** The ids not drawn the last time this day was drawn. Empty the first time a day is drawn. */
+function newFoods(key: string, ids: unknown[]) {
+  const fresh = lastFoods?.key === key ? new Set(ids.filter(id => !lastFoods!.ids.has(id))) : new Set<unknown>();
+  lastFoods = { key, ids: new Set(ids) };
+  return fresh;
+}
+
 function diaryView() {
   const date = ui.date;
   const out: Node[] = [h("h1", null, "Diary")];
   out.push(h("div", { class: "card row between" },
     h("button", { class: "icon", "aria-label": "Previous day", onClick: () => { ui.date = addDays(date, -1); render(); } }, "‹"),
-    h("input", { type: "date", class: "grow", value: date, "aria-label": "Diary date", onChange: (e: Event) => {
-      const v = (e.target as HTMLInputElement).value;
-      if (/^\d{4}-\d{2}-\d{2}$/.test(v)) { ui.date = v; render(); }
-    } }),
+    datePicker(date),
     h("button", { class: "icon", "aria-label": "Next day", onClick: () => { ui.date = addDays(date, 1); render(); } }, "›")));
 
   if (date !== today()) out.push(h("button", { class: "text", onClick: () => { ui.date = today(); render(); } }, "Back to today"));
 
   const target = store.targetFor(date)?.goal;
   const all = store.entries(date), sum = total(all);
-  out.push(h("p", { class: "muted" }, `${fmt(sum.kcal)}${target ? ` / ${fmt(target.kcal)}` : ""} kcal · P ${fmt(sum.protein)} · ${store.netCarbs ? "Net C" : "C"} ${fmt(carbsOf(all, store.netCarbs))} · F ${fmt(sum.fat)} g`));
+  const bal = balanceOf(date);
+  if (bal) {
+    out.push(h("div", { class: "card" }, hero(bal, date, false),
+      all.length > 0 && h("p", { class: "muted small" }, "Each food shows its kcal, then what was left after it."),
+      h("p", { class: "muted small" }, `P ${fmt(sum.protein)} · ${store.netCarbs ? "Net C" : "C"} ${fmt(carbsOf(all, store.netCarbs))} · F ${fmt(sum.fat)} g`)));
+  } else {
+    out.push(h("p", { class: "muted" }, `${fmt(sum.kcal)} kcal · P ${fmt(sum.protein)} · ${store.netCarbs ? "Net C" : "C"} ${fmt(carbsOf(all, store.netCarbs))} · F ${fmt(sum.fat)} g`));
+  }
+  // Running balance: the day's budget minus each food in turn, meal by meal. A food added since the last draw slides in.
+  let running = bal ? bal.budget : null;
+  const fresh = newFoods(date, all.map(e => e.id));
 
   for (const meal of MEALS) {
     const items = all.filter(e => e.meal === meal);
     // A meal goal is a percent of the day's calorie target.
     const share = store.mealShare(meal), mealGoal = share > 0 && target ? target.kcal * share / 100 : null;
     const eatenHere = total(items).kcal;
+    if (!items.length) {
+      out.push(h("div", { class: "card row wrap" }, h("h2", { class: "grow" }, meal),
+        mealGoal != null && h("span", { class: "muted" }, `0 / ${fmt(mealGoal)} kcal`),
+        h("button", { class: "text", onClick: () => copyMeal(meal) }, "Copy from…"),
+        h("button", { class: "text", onClick: () => { ui.meal = meal; ui.tab = "log"; render(); } }, "+ Add food")));
+      continue;
+    }
     const card = h("div", { class: "card" }, h("div", { class: "row between" }, h("h2", null, meal),
       h("span", { class: mealGoal != null && eatenHere > mealGoal ? "warn" : "muted" },
         mealGoal != null ? `${fmt(eatenHere)} / ${fmt(mealGoal)} kcal` : `${fmt(eatenHere)} kcal`)));
     for (const e of items) {
-      card.append(h("button", { class: "item", onClick: () => editEntry(e) },
+      if (running != null) running -= e.macros.kcal;
+      card.append(h("button", { class: "item" + (fresh.has(e.id) ? " fresh" : ""), onClick: () => editEntry(e) },
         h("span", { class: "grow" }, e.name, h("div", { class: "muted small" }, (e.grams != null ? `${fmt(e.grams)} g` : "Quick add") + (store.netCarbs ? ` · Net C ${fmt(carbsShown(e, true))}` : ""))),
-        h("span", null, `${fmt(e.macros.kcal)} kcal`)));
+        h("span", null, `${fmt(e.macros.kcal)} kcal`),
+        running != null && h("span", { class: "bal" + (running < 0 ? " over" : ""), "aria-label": `${group(Math.abs(running))} ${running >= 0 ? "left" : "over"} after this food` }, group(running))));
     }
     card.append(h("div", { class: "row" },
       h("button", { class: "text", onClick: () => { ui.meal = meal; ui.tab = "log"; render(); } }, "+ Add food"),
@@ -1377,6 +1445,15 @@ function quiz() {
 
 // ---------- shell ----------
 
+const TAB_ICONS: Record<string, string> = {
+  home: "M12 3 2 12h3v9h5v-6h4v6h5v-9h3z",
+  diary: "M4 5h3v3H4zM9 5h11v3H9zM4 10.5h3v3H4zM9 10.5h11v3H9zM4 16h3v3H4zM9 16h11v3H9z",
+  progress: "M4 12h4v8H4zM10 4h4v16h-4zM16 9h4v11h-4z",
+  more: "M5 10a2 2 0 1 0 0 4 2 2 0 1 0 0-4zM12 10a2 2 0 1 0 0 4 2 2 0 1 0 0-4zM19 10a2 2 0 1 0 0 4 2 2 0 1 0 0-4z",
+};
+
+const tabIcon = (id: string) => h("i", null, svg("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }, svg("path", { d: TAB_ICONS[id] })));
+
 function render() {
   document.querySelectorAll(".scrim").length; // sheets live outside #app and stay open
   const view = ui.tab === "home" ? homeView() : ui.tab === "diary" ? diaryView() : ui.tab === "log" ? logView()
@@ -1384,7 +1461,7 @@ function render() {
   const bar = h("nav", { class: "tabs", "aria-label": "Main" }, ...TABS.map(([id, label]) => h("button", {
     class: [ui.tab === id ? "on" : "", id === "log" ? "log" : ""].join(" "), "aria-current": ui.tab === id ? "page" : undefined,
     onClick: () => { if (!(id === "log" && ui.tab === "diary")) ui.date = today(); ui.tab = id; render(); window.scrollTo(0, 0); },
-  }, id === "log" ? h("span", null, "+ Log") : label)));
+  }, ...(id === "log" ? [h("span", null, "+ Log")] : [tabIcon(id), h("small", null, label)]))));
   root().replaceChildren(...view, bar);
 }
 

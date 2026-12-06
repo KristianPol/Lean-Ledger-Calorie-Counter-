@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.31 (2026-12-06)
+- New "Ledger" look in both apps: calmer colours, sections divided by thin lines instead of cards, and flat rings and bars.
+- Home and Diary lead with one big "kcal left" number, which rolls to its new value when you log a food.
+- Each food in the Diary shows what was left after it, and a new food slides in.
+- Empty meals in the Diary take one row.
+- Web: the Diary date shows Today, Yesterday or the weekday and opens a date picker, and the tab bar has icons.
+
 ## 0.30 (2026-12-04)
 - Android: much smaller download, about 3 MB instead of 18 MB.
 - Android: Back returns to Home, the Diary date opens a date picker and a swipe changes the day.

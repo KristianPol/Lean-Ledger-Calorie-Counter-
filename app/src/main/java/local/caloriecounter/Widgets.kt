@@ -84,6 +84,8 @@ fun Context.text(value: String, appearance: Int = MaterialR.attr.textAppearanceB
     context.theme.resolveAttribute(appearance, out, true)
     setTextAppearance(out.resourceId)
     setTextColor(context.getColor(R.color.on_surface))
+    // Tabular figures, so numbers in a column line up.
+    fontFeatureSettings = "tnum"
     text = value
 }
 
@@ -91,7 +93,7 @@ fun Context.muted(value: String) = text(value, MaterialR.attr.textAppearanceBody
     setTextColor(context.getColor(R.color.on_surface_variant))
 }
 
-// Material 3 Expressive: headings use the emphasized (heavier) type styles.
+// Headings use the emphasized (heavier) type styles.
 fun Context.heading(value: String) = text(value).apply {
     setTextAppearance(MaterialR.style.TextAppearance_Material3_TitleMedium_Emphasized)
     setTextColor(context.getColor(R.color.on_surface))
@@ -113,7 +115,7 @@ fun Context.button(
     text = label
     isAllCaps = false
     contentDescription = description
-    // Taller buttons. The corner radius comes from the Expressive style, which morphs the shape on press.
+    // Taller buttons.
     minHeight = px(R.dimen.button_height)
     setOnClickListener { onClick() }
 }

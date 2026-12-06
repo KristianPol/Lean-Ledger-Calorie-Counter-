@@ -35,9 +35,6 @@ fun MainActivity.waterCard(box: LinearLayout, day: String) {
             max = goal
             progress = drunk.coerceAtMost(goal)
             trackColor = getColor(R.color.track)
-            // Material 3 Expressive wavy progress.
-            waveAmplitude = px(R.dimen.bar_wave)
-            setWavelength(px(R.dimen.bar_wavelength))
             trackThickness = px(R.dimen.bar)
         } else WaterView(this, drunk, goal, cup, pool = style == "pool"),
         spaced(top = R.dimen.space_s),
