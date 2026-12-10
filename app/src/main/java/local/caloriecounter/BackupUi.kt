@@ -5,8 +5,8 @@ import android.widget.LinearLayout
 import java.io.File
 import java.time.LocalDate
 
-fun MainActivity.backupCard(box: LinearLayout, export: () -> Unit, import: () -> Unit, csv: () -> Unit) {
-    box.addView(heading("Backup and restore"))
+fun MainActivity.backupCard(box: LinearLayout, export: () -> Unit, import: () -> Unit, csv: () -> Unit, showHeading: Boolean = true) {
+    if (showHeading) box.addView(heading("Backup and restore"))
     box.addView(muted(
         "Saves your diary, settings and progress photos in one file. The file is not encrypted, so keep it private. " +
             "A copy that stays only on this phone is lost with the phone.",

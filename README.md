@@ -15,13 +15,13 @@ Android app:
   <img src="docs/android-demo.gif" width="180" alt="Logging a food and watching the balance update">
 </p>
 
-Web app (iPhone and other browsers), with demo data:
+Web app (iPhone and other browsers):
 
 <p>
-  <img src="docs/home.png" width="180" alt="Web home">
-  <img src="docs/diary.png" width="180" alt="Web diary">
-  <img src="docs/home-dark.png" width="180" alt="Web home in dark mode">
-  <img src="docs/tour.gif" width="180" alt="Tour of the web tabs">
+  <img src="docs/home.png" width="180" alt="Web home: calories left, ring, macros and the water tile">
+  <img src="docs/diary.png" width="180" alt="Web food diary: day switcher and a card per meal">
+  <img src="docs/add-food.png" width="180" alt="Add food: meal chips, the macro donut and the share of the day's targets">
+  <img src="docs/workout.png" width="180" alt="Workout: the set table with the previous result">
 </p>
 
 ## What it does
@@ -69,10 +69,14 @@ The APK is at `app/build/outputs/apk/release/app-release.apk`. You need the Andr
 
 A Progressive Web App in `web/`, written in TypeScript with Vite. It has no UI framework. It does not read Apple Health, so steps are typed in. It has the same weight photos, workout log, body measurements, adaptive estimate and notes as the Android app. It does not have Health Connect steps.
 
+The web app has four tabs: **Home** (today's calories left, macros, water and the streak), **Workout** (start a session, personal records, your workouts), **Food** (the diary, one card per meal) and **Profile** (targets, measurements, legal and backup). Logging food and running a workout are full-screen flows opened from those tabs.
+
     cd web
     npm install
     npm test
     npm run dev
+
+Open `http://localhost:5173/dev/phone.html` to see the app in a 390 × 844 phone frame on a desktop, which is handy for checking the mobile layout.
 
 On an iPhone, open the site in Safari, tap Share, then Add to Home Screen, and enter your data from the Home Screen icon. Clearing website data can erase it, so export a backup regularly.
 
@@ -80,7 +84,7 @@ Pushes to `main` that change `web/` are built and published to GitHub Pages by `
 
 ## Policies
 
-[Privacy policy](PRIVACY.md), [terms and health disclaimer](TERMS.md), [third-party licences](THIRD_PARTY.md) and [security contact](SECURITY.md). Both apps show them under Legal and privacy in the More tab.
+[Privacy policy](PRIVACY.md), [terms and health disclaimer](TERMS.md), [third-party licences](THIRD_PARTY.md) and [security contact](SECURITY.md). The Android app shows them under Legal and privacy in the More tab; the web app shows them under Profile.
 
 ## Notes
 

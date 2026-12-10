@@ -36,8 +36,8 @@ class LegalActivity : AppCompatActivity() {
     }
 }
 
-fun MainActivity.legalCard(box: android.widget.LinearLayout) {
-    box.addView(heading("Legal and privacy"))
+fun MainActivity.legalCard(box: android.widget.LinearLayout, showHeading: Boolean = true) {
+    if (showHeading) box.addView(heading("Legal and privacy"))
     box.addView(muted(
         "Your data stays on this phone. LeanLedger gives estimates, not medical advice. For people aged 14 and over. " +
             "Not affiliated with MyFitnessPal, Open Food Facts, Apple or Google.",

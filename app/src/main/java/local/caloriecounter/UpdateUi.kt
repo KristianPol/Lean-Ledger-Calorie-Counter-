@@ -62,8 +62,8 @@ fun MainActivity.updateBanner(): ((LinearLayout) -> Unit)? {
     }
 }
 
-fun MainActivity.updateCard(box: LinearLayout) {
-    box.addView(heading("App updates"))
+fun MainActivity.updateCard(box: LinearLayout, showHeading: Boolean = true) {
+    if (showHeading) box.addView(heading("App updates"))
     box.addView(muted("Installed version: ${installedVersion()}"), spaced(top = R.dimen.space_xs))
     val status: TextView = muted("Checks GitHub for a newer version. Nothing about you is sent.")
     box.addView(status, spaced(top = R.dimen.space_s))

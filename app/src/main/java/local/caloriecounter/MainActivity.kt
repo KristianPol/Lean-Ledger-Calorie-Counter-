@@ -92,7 +92,15 @@ class MainActivity : AppCompatActivity() {
                 val step = swipeStep(e2.x - e1.x, e2.y - e1.y, px(R.dimen.swipe).toFloat())
                 if (step == 0) return false
                 date = date.plusDays(step.toLong())
-                page.post { render() }
+                // A gentle slide, so the change of day is felt and not only seen.
+                page.animate().alpha(0.2f)
+                    .translationX(if (step > 0) px(R.dimen.swipe_slide).toFloat() else -px(R.dimen.swipe_slide).toFloat())
+                    .setDuration(110)
+                    .withEndAction {
+                        page.alpha = 1f
+                        page.translationX = 0f
+                        render()
+                    }.start()
                 return true
             }
         })
@@ -762,10 +770,34 @@ class MainActivity : AppCompatActivity() {
     private fun describe(g: Macros) =
         "${g.kcal.whole()} kcal · C ${g.carbs.whole()} g · F ${g.fat.whole()} g · P ${g.protein.whole()} g"
 
+    /** Sections that fold shut. The set keeps the open ones open through a re-render. */
+    private val openSections = mutableSetOf<String>()
+
+    /** A section with a header row; the body stays hidden until the header is tapped. */
+    private fun fold(parent: LinearLayout, title: String, key: String, body: (LinearLayout) -> Unit) {
+        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val chevron = ImageView(this).apply {
+            setImageResource(R.drawable.ic_next)
+            setColorFilter(themeColor(page, MaterialR.attr.colorOnSurfaceVariant))
+        }
+        val head = hrow(heading(title) to weighted(), chevron to wrap())
+        head.setOnClickListener {
+            val open = content.visibility == View.GONE
+            content.visibility = if (open) View.VISIBLE else View.GONE
+            chevron.rotation = if (open) 90f else 0f
+            if (open) openSections.add(key) else openSections.remove(key)
+        }
+        card(parent) { box ->
+            box.addView(head)
+            box.addView(content)
+            body(content)
+            content.visibility = if (openSections.contains(key)) View.VISIBLE else View.GONE
+        }
+    }
+
     private fun moreTab() {
         page.addView(title("More"), spaced(R.dimen.space_m))
-        card(page) { box ->
-            box.addView(heading("Daily targets"))
+        fold(page, "Daily targets", "targets") { box ->
             val g = store.goal
             box.addView(muted(g?.let(::describe) ?: "No targets yet."), spaced(top = R.dimen.space_xs))
             val chosen = store.deficit
@@ -784,8 +816,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }, spaced(top = R.dimen.space_s))
         }
-        card(page) { box ->
-            box.addView(heading("Display and meal goals"))
+        fold(page, "Display and meal goals", "display") { box ->
             box.addView(MaterialSwitch(this).apply {
                 text = "Show net carbs (carbs minus fibre)"
                 isChecked = store.netCarbs
@@ -800,9 +831,8 @@ class MainActivity : AppCompatActivity() {
             ), spaced(top = R.dimen.space_s))
             box.addView(outlined("Edit meal goals") { editMealGoals() }, spaced(top = R.dimen.space_s))
         }
-        card(page) { box -> remindersCard(box) }
-        card(page) { box ->
-            box.addView(heading("Targets by weekday"))
+        fold(page, "Reminders", "reminders") { box -> remindersCard(box, showHeading = false) }
+        fold(page, "Targets by weekday", "weekday") { box ->
             val custom = DayOfWeek.values().filter { store.weekdayGoal(it.value) != null }
             box.addView(muted(
                 if (custom.isEmpty()) "Every day uses the daily targets."
@@ -810,19 +840,19 @@ class MainActivity : AppCompatActivity() {
             ), spaced(top = R.dimen.space_xs))
             box.addView(outlined("Edit weekday targets") { weekdayTargets() }, spaced(top = R.dimen.space_s))
         }
-        card(page) { box ->
+        fold(page, "Backup and restore", "backup") { box ->
             backupCard(
                 box,
                 export = { saveBackup.launch("leanledger-backup-${LocalDate.now()}.zip") },
                 // Some file apps label ZIP files differently, so any file can be picked. It is checked before use.
                 import = { pickBackup.launch(arrayOf("*/*")) },
                 csv = { saveCsv.launch("leanledger-diary-${LocalDate.now()}.csv") },
+                showHeading = false,
             )
         }
-        card(page) { box -> updateCard(box) }
-        card(page) { box -> legalCard(box) }
-        card(page) { box ->
-            box.addView(heading("About your data"))
+        fold(page, "App updates", "updates") { box -> updateCard(box, showHeading = false) }
+        fold(page, "Legal and privacy", "legal") { box -> legalCard(box, showHeading = false) }
+        fold(page, "About your data", "about") { box ->
             box.addView(muted(
                 "Your diary, steps and photos are stored by the app on this phone and are not sent to the food service. " +
                     "Android backup may copy app data if it is turned on. " +

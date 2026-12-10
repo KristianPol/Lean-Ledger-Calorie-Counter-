@@ -2,8 +2,8 @@ import { searchKey } from "./search";
 
 // Strength training data and records, ported from Training.kt.
 
-/** One set. kg is 0 for body-weight exercises. */
-export interface WorkSet { kg: number; reps: number }
+/** One set. kg is 0 for body-weight exercises. done marks a finished set in an active workout. */
+export interface WorkSet { kg: number; reps: number; done?: boolean }
 export interface Lift { name: string; sets: WorkSet[] }
 export interface Workout { id: number; date: string; name: string; lifts: Lift[] }
 

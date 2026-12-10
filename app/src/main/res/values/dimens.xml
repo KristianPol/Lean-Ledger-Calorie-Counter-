@@ -6,6 +6,7 @@
     <dimen name="touch">48dp</dimen>
     <dimen name="balance_column">56dp</dimen>
     <dimen name="swipe">96dp</dimen>
+    <dimen name="swipe_slide">48dp</dimen>
     <dimen name="row">56dp</dimen>
     <dimen name="corner">8dp</dimen>
     <dimen name="button_height">56dp</dimen>

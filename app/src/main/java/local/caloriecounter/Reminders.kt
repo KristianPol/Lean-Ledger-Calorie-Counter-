@@ -90,8 +90,8 @@ class BootReceiver : BroadcastReceiver() {
     }
 }
 
-fun MainActivity.remindersCard(box: LinearLayout) {
-    box.addView(heading("Reminders"))
+fun MainActivity.remindersCard(box: LinearLayout, showHeading: Boolean = true) {
+    if (showHeading) box.addView(heading("Reminders"))
     box.addView(muted("A daily notification. Water stops once the goal is reached, the food reminder only appears if nothing is logged, and the backup reminder only after a week without a backup."),
         spaced(top = R.dimen.space_xs))
     for ((kind, label, _) in Reminders.KINDS) {

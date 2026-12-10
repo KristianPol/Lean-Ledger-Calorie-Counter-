@@ -8,6 +8,10 @@ import { DayTarget } from "./nutrition";
 import { DayLog } from "./model";
 import { SavedFood, remember } from "./search";
 import { Workout } from "./training";
+import { AmountUnit, FoodPrefs, rememberAmount } from "./logging";
+
+/** One change to the water of a day. */
+export interface WaterLog { id: number; date: string; ml: number; at: number }
 
 export type Value = string | number;
 /** Where saved values live. Reads are synchronous from memory; writes go through to the backend. */
@@ -149,6 +153,15 @@ export class Store {
   }
   water(date: string): number { return this.obj("water")[date] ?? 0; }
   setWater(date: string, ml: number) { this.writeObj("water", { ...this.obj("water"), [date]: ml }); }
+  /** Every change to the water is a row, so the day can be charted later. */
+  waterLog(): WaterLog[] { return this.list("waterLog", (o): WaterLog => o); }
+  /** Adds or takes away water, and writes the change to the log. */
+  addWater(date: string, delta: number) {
+    const before = this.water(date);
+    const after = Math.max(0, Math.min(10_000, before + delta));
+    this.setWater(date, after);
+    this.writeList("waterLog", [...this.waterLog(), { id: Date.now() + this.waterLog().length, date, ml: after - before, at: Date.now() }]);
+  }
   get waterGoal() { return this.num("waterGoal") ?? 2000; }
   set waterGoal(ml: number) { this.set("waterGoal", ml); }
   get fast(): { start: number; hours: number } | null {
@@ -298,6 +311,20 @@ export class Store {
     return this.list("favourites", entryFromJson).sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
   }
   toggleFavourite(food: Entry) { this.writeList("favourites", toggled(this.favourites(), food).map(entryToJson)); }
+
+  /** The last unit and amount used for each food, so the next log is one tap. Device-only. */
+  foodPrefs(): FoodPrefs {
+    const o = this.obj("_foodPrefs") as FoodPrefs;
+    return o && typeof o === "object" ? o : {};
+  }
+  setFoodPref(name: string, unit: AmountUnit, amount: number) {
+    this.writeObj("_foodPrefs", rememberAmount(this.foodPrefs(), name, unit, amount));
+  }
+  /** The last quick add values, so the next one starts where the last one ended. */
+  get quickAddLast(): Macros | null {
+    try { return JSON.parse(this.str("_quickAdd") ?? "null"); } catch { return null; }
+  }
+  set quickAddLast(m: Macros | null) { this.set("_quickAdd", m ? JSON.stringify(m) : null); }
 
   /** Override for one weekday, 1 (Monday) to 7 (Sunday). Null removes it. */
   setWeekdayGoal(day: number, g: Macros | null) {
