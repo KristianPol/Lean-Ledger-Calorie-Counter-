@@ -2,10 +2,12 @@ package local.caloriecounter
 
 import android.os.Bundle
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AppCompatDelegate
 
 /** Health Connect requires a screen that explains how the app uses health data. */
 class PrivacyActivity : AppCompatActivity() {
     override fun onCreate(state: Bundle?) {
+        AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES)
         super.onCreate(state)
         setContentView(column(R.dimen.space_l).apply {
             addView(title("How steps are used"))

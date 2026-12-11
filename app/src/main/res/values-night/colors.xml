@@ -1,22 +1,23 @@
 <resources>
-    <color name="primary">#6CB0FF</color>
-    <color name="on_primary">#002A57</color>
-    <color name="container">#0F3A6B</color>
-    <color name="on_container">#DCEBFF</color>
-    <color name="background">#121B21</color>
-    <color name="surface">#1B2A33</color>
-    <color name="on_surface">#F1F4F0</color>
-    <color name="on_surface_variant">#AEBBC2</color>
-    <color name="outline">#7F8E96</color>
-    <color name="track">#2C3C45</color>
-    <color name="carbs">#4FD1BF</color>
-    <color name="fat">#C79BD0</color>
-    <color name="protein">#E0B15A</color>
-    <color name="overdraft">#FF8A94</color>
+    <!-- The dark theme, matched to the web app: near-black canvas, one blue for action, muted macro hues. -->
+    <color name="primary">#4A6FA5</color>
+    <color name="on_primary">#FFFFFF</color>
+    <color name="container">#3A547D</color>
+    <color name="on_container">#F2F3F5</color>
+    <color name="background">#0F1115</color>
+    <color name="surface">#1A1D24</color>
+    <color name="on_surface">#F2F3F5</color>
+    <color name="on_surface_variant">#9AA0AB</color>
+    <color name="outline">#3A404B</color>
+    <color name="track">#262A33</color>
+    <color name="carbs">#7FC7AC</color>
+    <color name="fat">#DFB273</color>
+    <color name="protein">#AAB9EC</color>
+    <color name="overdraft">#D49A9A</color>
     <bool name="light_bars">false</bool>
-    <color name="surface_container">#1B2A33</color>
-    <color name="surface_container_high">#243640</color>
-    <color name="tertiary">#E3C16F</color>
-    <color name="tertiary_container">#4A3A10</color>
-    <color name="on_tertiary_container">#F6E7BC</color>
+    <color name="surface_container">#1A1D24</color>
+    <color name="surface_container_high">#262A33</color>
+    <color name="tertiary">#B4C2DE</color>
+    <color name="tertiary_container">#262A33</color>
+    <color name="on_tertiary_container">#F2F3F5</color>
 </resources>

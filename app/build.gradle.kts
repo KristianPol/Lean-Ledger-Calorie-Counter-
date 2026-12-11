@@ -7,8 +7,8 @@ android {
         applicationId = "local.caloriecounter"
         minSdk = 29
         targetSdk = 36
-        versionCode = 26
-        versionName = "0.31"
+        versionCode = 27
+        versionName = "0.32"
     }
     buildTypes {
         release {
@@ -37,3 +37,18 @@ val copyLegal = tasks.register<Copy>("copyLegal") {
     into("src/main/assets") // generated, not committed
 }
 tasks.named("preBuild") { dependsOn(copyLegal) }
+
+// The installed app carries the built web UI, so it opens the same screens with no server.
+val cleanWebAssets = tasks.register<Delete>("cleanWebAssets") {
+    delete(layout.projectDirectory.dir("src/main/assets/www"))
+}
+val copyWeb = tasks.register<Copy>("copyWeb") {
+    dependsOn(cleanWebAssets)
+    from(rootProject.layout.projectDirectory.dir("web/dist"))
+    into(layout.projectDirectory.dir("src/main/assets/www"))
+    doFirst {
+        val index = rootProject.layout.projectDirectory.file("web/dist/index.html").asFile
+        check(index.exists()) { "Build the web UI first: cd web && npm run build" }
+    }
+}
+tasks.named("preBuild") { dependsOn(copyWeb) }

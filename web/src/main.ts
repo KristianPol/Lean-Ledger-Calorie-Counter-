@@ -1747,8 +1747,19 @@ function moreView() {
 }
 
 
-/** Hands a file to the share sheet where there is one (iPhone), otherwise downloads it. Returns false if cancelled. */
+/** Hands a file to the share sheet where there is one (iPhone), or to the Android shell's Downloads bridge, otherwise downloads it. Returns false if cancelled. */
 async function saveFile(name: string, data: BlobPart, type: string): Promise<boolean> {
+  // The bundled Android app cannot download blobs, so it saves through a small bridge.
+  const bridge = (window as unknown as { LeanLedgerAndroid?: { saveFile?: (b: string, n: string, t: string) => void } }).LeanLedgerAndroid;
+  if (bridge?.saveFile) {
+    try {
+      const bytes = typeof data === "string" ? new TextEncoder().encode(data) : new Uint8Array(data as ArrayBuffer);
+      let binary = "";
+      for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      bridge.saveFile(btoa(binary), name, type);
+      return true;
+    } catch { err("Could not save the file."); return false; }
+  }
   try {
     const file = new File([data], name, { type });
     if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file], title: name });
@@ -1963,15 +1974,17 @@ async function start() {
   setInterval(() => { if (!document.querySelector(".scrim") && (ui.tab === "home" || seenDay !== today())) { newDay(); render(); } }, 60_000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden && !document.querySelector(".scrim")) { newDay(); render(); } });
   if ("serviceWorker" in navigator && import.meta.env.PROD) {
-    const reg = await navigator.serviceWorker.register("./sw.js");
-    const offer = (w: ServiceWorker) => { ui.updateReady = () => { w.postMessage("skip"); }; if ((ui.tab === "profile" || ui.tab === "home") && !document.querySelector(".scrim")) render(); };
-    // An installed app can stay open for days, so look again each time it comes back to the front.
-    document.addEventListener("visibilitychange", () => { if (!document.hidden) void reg.update().catch(() => {}); });
-    if (reg.waiting && navigator.serviceWorker.controller) offer(reg.waiting);
-    reg.addEventListener("updatefound", () => {
-      const w = reg.installing; w?.addEventListener("statechange", () => { if (w.state === "installed" && navigator.serviceWorker.controller) offer(w); });
-    });
-    navigator.serviceWorker.addEventListener("controllerchange", () => location.reload());
+    try {
+      const reg = await navigator.serviceWorker.register("./sw.js");
+      const offer = (w: ServiceWorker) => { ui.updateReady = () => { w.postMessage("skip"); }; if ((ui.tab === "profile" || ui.tab === "home") && !document.querySelector(".scrim")) render(); };
+      // An installed app can stay open for days, so look again each time it comes back to the front.
+      document.addEventListener("visibilitychange", () => { if (!document.hidden) void reg.update().catch(() => {}); });
+      if (reg.waiting && navigator.serviceWorker.controller) offer(reg.waiting);
+      reg.addEventListener("updatefound", () => {
+        const w = reg.installing; w?.addEventListener("statechange", () => { if (w.state === "installed" && navigator.serviceWorker.controller) offer(w); });
+      });
+      navigator.serviceWorker.addEventListener("controllerchange", () => location.reload());
+    } catch { /* the bundled app already ships its files; a worker is optional there */ }
   }
 }
 

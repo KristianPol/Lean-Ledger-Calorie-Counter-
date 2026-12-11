@@ -9,6 +9,7 @@ import android.widget.Toast
 import android.widget.ViewFlipper
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AppCompatDelegate
 import com.google.android.material.progressindicator.LinearProgressIndicator
 import java.time.LocalDate
 import kotlin.math.abs
@@ -27,6 +28,7 @@ class QuizActivity : AppCompatActivity() {
     private val results get() = listOf(R.id.r_kcal, R.id.r_protein, R.id.r_carbs, R.id.r_fat).map { edit(it) }
 
     override fun onCreate(state: Bundle?) {
+        AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES)
         super.onCreate(state)
         setContentView(R.layout.activity_quiz)
         findViewById<android.view.View>(R.id.root).padForSystemBars()

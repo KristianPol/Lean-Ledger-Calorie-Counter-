@@ -4,10 +4,12 @@ import android.content.Intent
 import android.os.Bundle
 import android.widget.ScrollView
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AppCompatDelegate
 
 /** Shows one of the policy files, or the changelog, from the assets. They are plain Markdown, so only the markers are removed. */
 class LegalActivity : AppCompatActivity() {
     override fun onCreate(state: Bundle?) {
+        AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES)
         super.onCreate(state)
         val file = intent.getStringExtra(FILE).orEmpty()
         val body = if (file == CHANGELOG || file in FILES.map { it.second }) assets.open(file).bufferedReader().use { it.readText() } else ""
